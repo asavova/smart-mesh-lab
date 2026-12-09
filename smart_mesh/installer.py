@@ -1,7 +1,7 @@
 """Installer workflow layered on the shared property viewer."""
 from dataclasses import replace
 from pathlib import Path
-from PySide6.QtCore import QPointF, Qt, QSignalBlocker, QTimer
+from PySide6.QtCore import QPointF, Qt, QSignalBlocker, QTimer, QThread, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsEllipseItem,
                                QGraphicsItem, QGraphicsSimpleTextItem, QHBoxLayout,
@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsEllipseIte
 
 from .geometry import Point
 from .rf import RadioSettings
-from .catalog import load_catalog
+from .catalog import load_catalog, install_full_catalog, EXPECTED_RECORDS
 from PySide6.QtWidgets import QFileDialog, QDoubleSpinBox, QMessageBox, QApplication
 from .profiles import PROFILES, BY_KEY
 from .optimizer import assess, optimise
@@ -66,6 +66,106 @@ class DeviceItem(QGraphicsEllipseItem):
             QTimer.singleShot(0, lambda: self.moved(device_id, position))
 
 
+class CatalogDownload(QThread):
+    loaded=Signal(object)
+    failed=Signal(str)
+
+    def run(self):
+        try:
+            self.loaded.emit(install_full_catalog())
+        except (ValueError,OSError) as exc:
+            self.failed.emit(str(exc))
+
+
+class ProductLibrary(QDialog):
+    """Choose a real model before placement; unknown roles must be confirmed."""
+    def __init__(self,parent,catalog,kind=None):
+        super().__init__(parent)
+        self.setWindowTitle("Z-Wave device library")
+        self.resize(650,480)
+        self.catalog=catalog
+        layout=QVBoxLayout(self)
+        self.kind=QComboBox()
+        for role in DeviceKind:
+            self.kind.addItem(role.value,role.value)
+        if kind is not None:
+            self.kind.setCurrentIndex(self.kind.findData(kind.value))
+            self.kind.setEnabled(False)
+        layout.addWidget(QLabel("Simulation role (confirm for identity-only products)"))
+        layout.addWidget(self.kind)
+        self.search=QLineEdit()
+        self.search.setPlaceholderText("Search manufacturer, model, description or product ID")
+        layout.addWidget(self.search)
+        self.manufacturer=QComboBox()
+        self.manufacturer.addItem("All manufacturers","")
+        for name in sorted({p.manufacturer for p in catalog}|{p.name.split()[0] for p in PROFILES},key=str.casefold):
+            self.manufacturer.addItem(name,name)
+        layout.addWidget(self.manufacturer)
+        self.curated=QCheckBox("Only curated hardware profiles")
+        layout.addWidget(self.curated)
+        self.results=QListWidget()
+        layout.addWidget(self.results,1)
+        self.count=QLabel()
+        layout.addWidget(self.count)
+        self.details=QLabel()
+        self.details.setWordWrap(True)
+        self.details.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.details)
+        self.buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+        self.results.currentItemChanged.connect(self.update_details)
+        self.results.itemDoubleClicked.connect(lambda _:self.accept())
+        self.kind.currentIndexChanged.connect(self.update_results)
+        self.search.textChanged.connect(self.update_results)
+        self.manufacturer.currentIndexChanged.connect(self.update_results)
+        self.curated.toggled.connect(self.update_results)
+        self.update_results()
+
+    def update_results(self,*_):
+        role=self.kind.currentData()
+        query=self.search.text().casefold().split()
+        manufacturer=self.manufacturer.currentData()
+        known={p.catalog_key for p in PROFILES if p.catalog_key}
+        entries=[]
+        for p in PROFILES:
+            if p.kind!=role:
+                continue
+            record=next((x for x in self.catalog if x.key==p.catalog_key),None)
+            maker=record.manufacturer if record else p.name.split()[0]
+            text=p.name+" "+p.generation+" "+(record.display_name if record else "")
+            if (not manufacturer or maker==manufacturer) and all(q in text.casefold() for q in query):
+                entries.append((p.name+" — curated profile","model:"+p.key,p.name,p.description()))
+        if not self.curated.isChecked():
+            for p in self.catalog:
+                if p.key in known or (manufacturer and p.manufacturer!=manufacturer):
+                    continue
+                ids=" / ".join(" ".join(v) for v in p.variants)
+                text=p.display_name+" "+p.manufacturer_id+" "+ids+" "+p.key
+                if all(q in text.casefold() for q in query):
+                    entries.append((p.display_name+" — identity only","catalog:"+p.key,
+                                    p.manufacturer+" "+p.label,
+                                    f"{p.display_name}\nManufacturer: {p.manufacturer_id}; type/product IDs: {ids}\nFirmware: {p.firmware_min}–{p.firmware_max}. Confirm role and RF capabilities; generic defaults are used."))
+        self.results.clear()
+        for label,key,name,detail in entries:
+            item=QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole,(key,name,detail))
+            self.results.addItem(item)
+        self.count.setText(f"{len(entries)} matching profiles and catalogue records")
+        self.results.setCurrentRow(0)
+        self.update_details()
+
+    def update_details(self,*_):
+        item=self.results.currentItem()
+        self.details.setText(item.data(Qt.ItemDataRole.UserRole)[2] if item else "No matching models")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(item is not None)
+
+    def selection(self):
+        key,name,_=self.results.currentItem().data(Qt.ItemDataRole.UserRole)
+        return DeviceKind(self.kind.currentData()),key,name
+
+
 class InstallerWindow(PlanWindow):
     def __init__(self, initial_plan=DEFAULT_PLAN):
         self.installation = None
@@ -73,6 +173,9 @@ class InstallerWindow(PlanWindow):
         self.tested_id = None
         self.route = None
         self._placing_kind = None
+        self._placing_product=None
+        self._placing_name=None
+        self._catalog_worker=None
         self._device_items = {}
         self._route_items = []
         self._mesh_items = []
@@ -129,7 +232,18 @@ class InstallerWindow(PlanWindow):
         self.role_choice.addItems(["Primary controller","Secondary controller"])
         self.role_choice.currentIndexChanged.connect(self.change_home)
         layout.addWidget(self.role_choice)
-        layout.addWidget(QLabel("INSTALL DEVICES"))
+        layout.addWidget(QLabel("DEVICE LIBRARY"))
+        self.catalog_status=QLabel()
+        self.catalog_status.setWordWrap(True)
+        layout.addWidget(self.catalog_status)
+        self.download_catalog_button=QPushButton("Download full catalogue")
+        self.download_catalog_button.clicked.connect(self.download_catalog)
+        layout.addWidget(self.download_catalog_button)
+        self.library_button=QPushButton("Choose real model")
+        self.library_button.clicked.connect(self.choose_library_product)
+        layout.addWidget(self.library_button)
+        self.update_catalog_status()
+        layout.addWidget(QLabel("INSTALL GENERIC DEVICES"))
         for kind in DeviceKind:
             button = QPushButton(kind.value)
             button.clicked.connect(lambda checked=False, k=kind: self.begin_placement(k))
@@ -214,6 +328,9 @@ class InstallerWindow(PlanWindow):
         self.product_choice = QComboBox()
         self.product_choice.currentIndexChanged.connect(self.assign_product)
         form.addWidget(self.product_choice)
+        self.change_model_button=QPushButton("Search device library")
+        self.change_model_button.clicked.connect(self.change_library_product)
+        form.addWidget(self.change_model_button)
         self.model_details = QLabel()
         self.model_details.setWordWrap(True)
         form.addWidget(self.model_details)
@@ -461,18 +578,81 @@ class InstallerWindow(PlanWindow):
         layout.addWidget(trace)
         dialog.exec()
 
-    def begin_placement(self, kind):
+    def update_catalog_status(self):
+        self.catalog_status.setText(f"{len(self.catalog)} catalogue records"+
+                (" (full pinned catalogue)" if len(self.catalog)==EXPECTED_RECORDS else " (local subset/import)"))
+        self.download_catalog_button.setEnabled(len(self.catalog)!=EXPECTED_RECORDS and self._catalog_worker is None)
+
+    def download_catalog(self):
+        if self._catalog_worker is not None:
+            return
+        self._catalog_worker=CatalogDownload(self)
+        self._catalog_worker.loaded.connect(self.catalog_loaded)
+        self._catalog_worker.failed.connect(self.catalog_failed)
+        self._catalog_worker.finished.connect(self.catalog_finished)
+        self.download_catalog_button.setEnabled(False)
+        self.catalog_status.setText("Downloading pinned Z-Wave JS catalogue…")
+        self._catalog_worker.start()
+
+    def catalog_loaded(self,products):
+        self.catalog=products
+        self._update_device_inspector()
+
+    def catalog_failed(self,message):
+        QMessageBox.warning(self,"Catalogue download failed",message)
+
+    def catalog_finished(self):
+        self._catalog_worker.deleteLater()
+        self._catalog_worker=None
+        self.update_catalog_status()
+
+    def closeEvent(self,event):
+        if self._catalog_worker is not None and self._catalog_worker.isRunning():
+            self.statusBar().showMessage("Catalogue download is still running",4000)
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+    def choose_library_product(self):
+        if self.installation is None:
+            return
+        dialog=ProductLibrary(self,self.catalog)
+        if dialog.exec()!=QDialog.DialogCode.Accepted:
+            return
+        kind,key,name=dialog.selection()
+        self.begin_placement(kind,key,name)
+
+    def change_library_product(self):
+        if self.selected_id is None:
+            return
+        dialog=ProductLibrary(self,self.catalog,self.installation.get(self.selected_id).kind)
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            _,key,_=dialog.selection()
+            self.apply_product(self.selected_id,key)
+            self.refresh()
+
+    def apply_product(self,device_id,value):
+        if value and value.startswith("model:"):
+            self.installation.set_model(device_id,value[6:])
+        else:
+            self.installation.set_catalog(device_id,value[8:] if value else None)
+
+    def begin_placement(self, kind, product=None, name=None):
         if self.installation is None:
             return
         if kind == DeviceKind.CONTROLLER and self.placement_role=='primary' and self.installation.primary(self.active_home) is not None:
             return
         self._placing_kind = kind
+        self._placing_product=product
+        self._placing_name=name
         self.view.placing = True
         self.view.viewport().setCursor(Qt.CursorShape.CrossCursor)
-        self.placement_hint.setText(f"Click to place {kind.value.lower()} on Floor {self.current_floor}.")
+        self.placement_hint.setText(f"Click to place {name or kind.value.lower()} on Floor {self.current_floor}.")
 
     def cancel_placement(self):
         self._placing_kind = None
+        self._placing_product=None
+        self._placing_name=None
         self.view.placing = False
         self.view.viewport().unsetCursor()
         self.placement_hint.setText("Choose a device, then click the plan. Drag any installed device to move it.")
@@ -481,9 +661,15 @@ class InstallerWindow(PlanWindow):
         if self._placing_kind is None:
             return
         try:
-            device = self.installation.add(self._placing_kind, self.current_floor, Point(x, y),home_id=self.active_home,
+            device = self.installation.add(self._placing_kind, self.current_floor, Point(x, y),name=self._placing_name,home_id=self.active_home,
                                            controller_role=self.placement_role if self._placing_kind==DeviceKind.CONTROLLER else None)
-        except ValueError as exc:
+            if self._placing_product:
+                try:
+                    self.apply_product(device.id,self._placing_product)
+                except (ValueError,KeyError):
+                    self.installation.remove(device.id)
+                    raise
+        except (ValueError,KeyError) as exc:
             self.placement_hint.setText(str(exc))
             return
         self.selected_id = device.id
@@ -593,16 +779,14 @@ class InstallerWindow(PlanWindow):
         except ValueError as exc:
             self.statusBar().showMessage(str(exc), 6000)
             return
+        self.update_catalog_status()
         self._update_device_inspector()
 
     def assign_product(self, index):
         if self.selected_id is None or self._syncing or index < 0:
             return
         value = self.product_choice.itemData(index)
-        if value and value.startswith("model:"):
-            self.installation.set_model(self.selected_id,value[6:])
-        else:
-            self.installation.set_catalog(self.selected_id,value[8:] if value else None)
+        self.apply_product(self.selected_id,value)
         self.refresh()
 
     def update_height(self):
@@ -666,10 +850,13 @@ class InstallerWindow(PlanWindow):
                         self.product_choice.addItem(product.display_name+" (identity only)","catalog:"+product.key)
                 choice = "model:"+device.model_id if device.model_id else (
                     "catalog:"+device.catalog_id if device.catalog_id else None)
+                if choice and self.product_choice.findData(choice)<0:
+                    self.product_choice.addItem(choice+" (catalogue record unavailable)",choice)
                 self.product_choice.setCurrentIndex(max(0,self.product_choice.findData(choice)))
                 self.height_box.setMaximum(self.property_model.floor(device.floor).clear_height)
                 self.height_box.setValue(device.mount_height or 0)
             self.product_choice.setEnabled(device is not None)
+            self.change_model_button.setEnabled(device is not None)
             self.height_box.setEnabled(device is not None)
         self.model_details.setText("")
         if device:
@@ -677,7 +864,7 @@ class InstallerWindow(PlanWindow):
             product = next((p for p in self.catalog if p.key==device.catalog_id),None)
             details = profile.description() if profile else "Generic RF assumptions; not measured."
             if product:
-                details += f"\nManufacturer ID: {product.manufacturer_id}; FW {product.firmware_min}–{product.firmware_max}"
+                details += f"\n{product.display_name}\nManufacturer ID: {product.manufacturer_id}; FW {product.firmware_min}–{product.firmware_max}"
             settings = self.installation.radio or RadioSettings()
             tx,rx = radio_parameters(device,settings)
             details += f"\nRF inputs: TX {tx:+g} / RX {rx:g} dBm; mount {device_height(self.property_model,device)-self.property_model.floor(device.floor).elevation:.2f} m"
