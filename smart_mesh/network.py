@@ -64,7 +64,7 @@ class Device:
     controller_role: str | None = None
     generation: str = "unknown"
     rates: tuple[float, ...] = (9.6, 40, 100)
-    listening: Listening = Listening.AL
+    listening: Listening = Listening.ALWAYS
     routing: bool = True
     beaming: bool = True
     wake_ms: int = 1000
@@ -73,7 +73,7 @@ class Device:
 
     @property
     def forwards(self):
-        return self.listening == Listening.AL and self.routing
+        return self.listening == Listening.ALWAYS and self.routing
 
     @property
     def is_primary(self):
@@ -149,9 +149,9 @@ class Installation:
         mode = Listening(listening) if listening is not None else d.listening
         routing = d.routing if routing is None else bool(routing)
         beaming = d.beaming if beaming is None else bool(beaming)
-        if mode != Listening.AL and routing:
+        if mode != Listening.ALWAYS and routing:
             raise ValueError("Sleeping devices cannot forward")
-        if d.kind == DeviceKind.CONTROLLER and mode != Listening.AL:
+        if d.kind == DeviceKind.CONTROLLER and mode != Listening.ALWAYS:
             raise ValueError("Only always-listening controllers are modeled")
         if wake_ms not in (250,1000):
             raise ValueError("FLiRS interval must be 250 or 1000 ms")
@@ -182,10 +182,10 @@ class Installation:
         if not name:
             raise ValueError("Device name cannot be empty")
         mode = Listening.SLEEPING if kind == DeviceKind.SENSOR else (
-            Listening.FREQUENT if kind in (DeviceKind.LOCK,DeviceKind.THERMOSTAT) else Listening.AL)
+            Listening.FREQUENT if kind in (DeviceKind.LOCK,DeviceKind.THERMOSTAT) else Listening.ALWAYS)
         device = Device(self._next_id, kind, name, floor, point, home_id=home_id,
                         node_id=node,controller_role=role,listening=mode,
-                        routing=mode==Listening.AL,beaming=mode==Listening.AL)
+                        routing=mode==Listening.ALWAYS,beaming=mode==Listening.ALWAYS)
         self._devices[device.id] = device
         self._next_id += 1
         return device

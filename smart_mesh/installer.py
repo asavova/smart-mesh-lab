@@ -84,6 +84,12 @@ class InstallerWindow(PlanWindow):
         self.resize(1350, 830)
         self._build_palette()
         self._build_device_inspector()
+        self.body_layout.removeWidget(self.inspector)
+        right_scroll = QScrollArea()
+        right_scroll.setWidgetResizable(True)
+        right_scroll.setFixedWidth(self.inspector.width()+24)
+        right_scroll.setWidget(self.inspector)
+        self.body_layout.addWidget(right_scroll)
         self.scene.selectionChanged.connect(self.device_selection_changed)
         self.view.placement_requested.connect(self.place_at)
         self._ready = True

@@ -53,3 +53,22 @@ test("optimisation proposes a placement and applies only after confirmation",asy
  await page.locator("#optimiseSelected").click();
  await expect(page.locator("#health")).toContainText("2/2");
 });
+
+test("independent networks and traffic in the browser",async ({page})=>{
+ await page.goto("/");
+ await expect(page.locator("#floorInfo")).toContainText("single_storey.dxf");
+ await page.locator("#example").selectOption("0");
+ await page.locator("#openExample").click();
+ await expect(page.locator("#health")).toContainText("1/2");
+ page.once("dialog",async d=>d.accept("A0000002"));
+ await page.locator("#newHome").click();
+ await expect(page.locator("#home")).toHaveValue(String(0xA0000002));
+ await expect(page.getByRole("button",{name:"Controller",exact:true})).toBeEnabled();
+ await page.locator("#traffic").click();
+ await expect(page.locator("#trafficResult")).toContainText('"offered": 10');
+ await expect(page.locator("#trace")).toContainText("home_id");
+ await page.getByRole("button",{name:"Gate sensor · F1",exact:true}).click();
+ await page.locator("#membership").selectOption(String(0xA0000002));
+ await page.locator("#applyProtocol").click();
+ await expect(page.locator("#healthRows")).toContainText("A0000002");
+});
