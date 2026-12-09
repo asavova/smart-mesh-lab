@@ -45,7 +45,7 @@ def installation_from_payload(model,payload):
             raise ValueError("Duplicate device ID")
         device=installation.add(DeviceKind(item["kind"]),int(item["floor"]),
                                 Point(float(item["x"]),float(item["y"])),str(item["name"]),
-                                int(item.get("home_id",DEFAULT_HOME)),item.get("controller_role"))
+                                int(item.get("home_id",DEFAULT_HOME)),item.get("controller_role"),item.get("node_id"))
         installation.enable(device.id,bool(item["enabled"]))
         if item.get("model_id"):
             installation.set_model(device.id,item["model_id"])
@@ -116,7 +116,7 @@ def traffic_payload(model,payload):
     output=asdict(result)
     reverse={v:k for k,v in ids.items()}
     for e in output["events"]:
-        for k in ("source","target","device"):
+        for k in ("source","target","device","receiver"):
             if k in e:
                 e[k]=reverse[e[k]]
         if "route" in e:
@@ -167,7 +167,7 @@ def make_handler(plans, directory, catalog):
                                     "devices":[{"id":d.id,"kind":d.kind,"name":d.name,
                                                 "floor":d.floor,"x":d.position.x,"y":d.position.y,
                                                 "enabled":d.enabled,"home_id":d.home_id,
-                                                "controller_role":d.controller_role} for d in installation.devices]})
+                                                "controller_role":d.controller_role,"node_id":d.node_id} for d in installation.devices]})
                 else:
                     self._send(404,{"error":"Not found"})
             except (ValueError,KeyError,OSError) as exc:

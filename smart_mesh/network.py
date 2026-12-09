@@ -174,9 +174,14 @@ class Installation:
             raise ValueError("Place the device within the property on this floor")
 
     def add(self, kind: DeviceKind, floor: int, point: Point, name: str | None = None,
-            home_id: int = DEFAULT_HOME, controller_role: str | None = None) -> Device:
+            home_id: int = DEFAULT_HOME, controller_role: str | None = None,
+            node_id: int | None = None) -> Device:
         role = (controller_role or "primary") if kind == DeviceKind.CONTROLLER else controller_role
         node = self._check_membership(kind,home_id,role)
+        if node_id is not None:
+            if not isinstance(node_id,int) or not 1<=node_id<=232 or any(d.node_id==node_id for d in self.members(home_id)):
+                raise ValueError("Node ID must be unique within its Home ID and between 1 and 232")
+            node=node_id
         self._validate_position(floor, point)
         name = (name if name is not None else f"{kind.value} {self._next_id}").strip()
         if not name:

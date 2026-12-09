@@ -108,3 +108,14 @@ def test_physical_hidden_terminal_interference(monkeypatch):
     assert r.collisions>=1
     assert any(e["event"]=="interference collision" for e in r.events)
     assert all(0<=v<=1 for v in r.channel_utilisation.values())
+
+
+def test_node_ids_survive_removal_and_other_network_can_reuse_id():
+    i=load_scenario(GATE)
+    c,p,s=i.devices
+    i.remove(p.id)
+    assert i.get(s.id).node_id==3
+    with pytest.raises(ValueError,match="unique"):
+        i.add(DeviceKind.SENSOR,1,Point(3,3),node_id=3)
+    assert i.add(DeviceKind.SENSOR,1,Point(3,3)).node_id==2
+    assert i.add(DeviceKind.CONTROLLER,1,Point(4,4),home_id=DEFAULT_HOME+1,node_id=3).node_id==3

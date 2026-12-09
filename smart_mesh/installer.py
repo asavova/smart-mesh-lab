@@ -355,7 +355,7 @@ class InstallerWindow(PlanWindow):
         dialog=QDialog(self)
         dialog.resize(720,550);dialog.setWindowTitle("Estimated classic traffic")
         layout=QVBoxLayout(dialog)
-        layout.addWidget(QLabel(f"Delivered {result.delivered}/{result.offered}; retries {result.retries}; explorer searches {result.explorations}\nMean latency {result.mean_latency_ms}; P95 {result.p95_latency_ms} ms; contention {result.contention_ms} ms\nChannel utilisation {result.channel_utilisation}; first post-outage success {result.recovery_ms} ms"))
+        layout.addWidget(QLabel(f"Delivered {result.delivered}/{result.offered}; retries {result.retries}; explorer searches {result.explorations}\nPDR {result.delivery_ratio:.1%}; collisions {result.collisions}; mean latency {result.mean_latency_ms}; P95 {result.p95_latency_ms} ms; contention {result.contention_ms} ms\nChannel utilisation {result.channel_utilisation}; first post-outage success {result.recovery_ms} ms"))
         trace=QPlainTextEdit();trace.setReadOnly(True)
         trace.setPlainText("\n".join(str(e) for e in result.events))
         layout.addWidget(trace)
@@ -638,7 +638,7 @@ class InstallerWindow(PlanWindow):
         self.health_list.clear()
         weakest = self.health.weakest
         detail = f" · weakest {weakest:.1f} dB" if weakest is not None else ""
-        self.health_label.setText(f"{self.health.reachable}/{self.health.active} enabled nodes reachable{detail}")
+        self.health_label.setText(f"{self.health.reachable}/{self.health.active} enabled nodes reachable{detail}\n{len(self.installation.home_ids)} Home ID(s)")
         self.optimise_button.setEnabled(bool(any(d.is_primary and d.enabled for d in self.installation.devices) and self.health.active))
         for row in self.health.rows:
             d = self.installation.get(row.device_id)
@@ -662,7 +662,7 @@ class InstallerWindow(PlanWindow):
                     a,b = self.installation.get(a_id),self.installation.get(b_id)
                     if a.floor==b.floor==self.current_floor:
                         p,q=scene_point(a.position),scene_point(b.position)
-                        item=self.scene.addLine(p.x(),p.y(),q.x(),q.y(),make_pen("#6e9bb7",.05,True))
+                        item=self.scene.addLine(p.x(),p.y(),q.x(),q.y(),make_pen(("#6e9bb7","#8b72b1","#bb8a4c","#4a998c")[(self.installation.home_ids.index(a.home_id))%4],.05,True))
                     elif self.current_floor in (a.floor,b.floor):
                         local,remote=(a,b) if a.floor==self.current_floor else (b,a)
                         p=scene_point(local.position)
