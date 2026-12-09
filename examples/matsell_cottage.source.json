@@ -1,0 +1,25 @@
+{
+  "name": "Matsell Cottage",
+  "source": "Historic American Buildings Survey, HABS IL-1184, pages 6–10, 13–14",
+  "url": "https://tile.loc.gov/storage-services/master/pnp/habshaer/il/il0700/il0717/data/il0717data.pdf",
+  "rights": "HABS public-domain federal survey; derived simplified drawing, no original scan redistributed",
+  "measured": [
+    "18 ft 6 in width",
+    "40 ft 6 in drawing overall length (report text differs by six inches; drawing used)",
+    "18 ft 6 in central pen",
+    "12 ft kitchen wing",
+    "10 ft porch",
+    "6 inch lower logs",
+    "4 inch loft logs",
+    "6 ft 2 in by 2 ft 10.5 in stair enclosure",
+    "2 x 7.5 inch upper floor joists and 1 inch wood flooring"
+  ],
+  "assumed": [
+    "Room centreline and opening locations traced approximately, not exact survey coordinates",
+    "Uniform 2.2 m lower clear height and 2.33 m loft height",
+    "Wood frame effective 102 mm, partitions 75 mm",
+    "Wood floor homogeneous 216 mm surrogate for timber joists and boards",
+    "Roof slopes, glazing, chimney volume, site and furniture omitted or symbolic",
+    "EU RF profile is hypothetical for this US historic building"
+  ]
+}

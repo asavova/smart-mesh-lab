@@ -164,6 +164,9 @@ class Floor:
     clear_height: float
     slab_thickness: float
     dimensions_explicit: bool
+    slab_material: Material = Material.CONCRETE
+    slab_bounds: Bounds | None = None
+    slab_voids: tuple[Bounds, ...] = ()
 
     @property
     def ceiling_elevation(self) -> float:

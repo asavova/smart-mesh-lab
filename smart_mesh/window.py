@@ -57,7 +57,7 @@ class Inspector(QFrame):
                              f"{len(floor.walls)} wall segments\n"
                              f"Elevation: {floor.elevation:.2f} m\n"
                              f"Clear height: {floor.clear_height:.2f} m\n"
-                             f"Slab above: {floor.slab_thickness * 1000:.0f} mm"
+                             f"Slab above: {floor.slab_thickness * 1000:.0f} mm {floor.slab_material.value}"
                              + ("" if floor.dimensions_explicit else "\nLegacy dimension defaults"))
         self.clear_selection()
 

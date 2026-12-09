@@ -1,3 +1,4 @@
+export {};
 type Point={x:number,y:number};
 type Wall={id:string,material:string,kind:string,thickness:number,height:number,length:number,footprint:Point[]};
 type Display={type:string,kind:string,segment?:{start:Point,end:Point},position?:Point,text?:string,height?:number,center?:Point,radius?:number,start_angle?:number,end_angle?:number};
@@ -54,7 +55,7 @@ el<HTMLSelectElement>("product").onchange=e=>{const d=device(selected);if(d)d.ca
 el("remove").onclick=()=>{devices=devices.filter(d=>d.id!==selected);if(target===selected)target=null;selected=null;render();void recalc()};
 el("test").onclick=()=>{target=selected;void recalc()};
 el("mode").onchange=()=>void recalc();el("interference").onchange=()=>void recalc();
-el("openExample").onclick=async()=>{try{const r=await api<{key:string,plan:Plan,devices:Device[]}>("/api/example/"+el<HTMLSelectElement>("example").value);el<HTMLSelectElement>("mode").value="legacy";reset(r.plan,r.key,r.devices);target=selected=devices[devices.length-1].id;floor=device(target)!.floor;render();await recalc()}catch(e){error(e)}};
+el("openExample").onclick=async()=>{try{const choice=el<HTMLSelectElement>("example").value;if(choice==="survey"){el<HTMLSelectElement>("mode").value="physical";reset(await api<Plan>("/api/plan/matsell_cottage.dxf"),"matsell_cottage.dxf");return}const r=await api<{key:string,plan:Plan,devices:Device[]}>("/api/example/"+el<HTMLSelectElement>("example").value);el<HTMLSelectElement>("mode").value="legacy";reset(r.plan,r.key,r.devices);target=selected=devices[devices.length-1].id;floor=device(target)!.floor;render();await recalc()}catch(e){error(e)}};
 el<HTMLInputElement>("file").onchange=async e=>{const file=(e.target as HTMLInputElement).files?.[0];if(!file)return;try{const r=await api<{key:string,plan:Plan}>("/api/import",{method:"POST",body:file});el<HTMLSelectElement>("mode").value="physical";reset(r.plan,r.key)}catch(e){error(e)}};
 new ResizeObserver(()=>draw()).observe(canvas);
 async function start(){try{products=await api<Product[]>("/api/catalog");reset(await api<Plan>("/api/plan/"+key),key)}catch(e){error(e)}}

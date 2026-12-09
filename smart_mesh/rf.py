@@ -121,11 +121,36 @@ def _wall_hit(wall,floor,a,b):
 
 
 def _slab_bounds(floor):
+    if floor.slab_bounds is not None:
+        b=floor.slab_bounds
+        return ((b.left,b.right),(b.bottom,b.top),(floor.ceiling_elevation,floor.slab_top))
     exterior=[p for w in floor.walls if w.kind.value=="Exterior" for p in w.footprint]
     points=exterior or [p for w in floor.walls for p in w.footprint]
     return ((min(p.x for p in points),max(p.x for p in points)),
             (min(p.y for p in points),max(p.y for p in points)),
             (floor.ceiling_elevation,floor.slab_top))
+
+
+def _slab_chord(floor,a,b):
+    hit=clip_box(a,b,_slab_bounds(floor))
+    if not hit:
+        return 0.
+    # Subtract union of all void intervals, not individual overlapping holes.
+    intervals=[]
+    for v in floor.slab_voids:
+        part=clip_box(a,b,((v.left,v.right),(v.bottom,v.top),
+                          (floor.ceiling_elevation,floor.slab_top)))
+        if part:
+            lo,hi=max(hit[0],part[0]),min(hit[1],part[1])
+            if hi>lo:
+                intervals.append((lo,hi))
+    cursor=hit[0]
+    remaining=0.
+    for lo,hi in sorted(intervals):
+        remaining+=max(0.,lo-cursor)
+        cursor=max(cursor,hi)
+    remaining+=max(0.,hit[1]-cursor)
+    return remaining*distance(a,b)
 
 
 def _transmission(material,thickness,cosine,chord,settings):
@@ -157,11 +182,11 @@ def _ray(model,points,settings,reflection=1+0j,skip=None):
                     factor*=_transmission(wall.material,wall.thickness,
                         abs(by-ay)/segment_length,(hit[1]-hit[0])*segment_length,settings)
             if floor.number<len(model.floors):
-                hit=clip_box(a,b,_slab_bounds(floor))
-                if hit:
+                chord=_slab_chord(floor,a,b)
+                if chord>EPS:
                     slabs.add(floor.number)
-                    factor*=_transmission(Material.CONCRETE,floor.slab_thickness,
-                        abs(b[2]-a[2])/segment_length,(hit[1]-hit[0])*segment_length,settings)
+                    factor*=_transmission(floor.slab_material,floor.slab_thickness,
+                        abs(b[2]-a[2])/segment_length,chord,settings)
     spreading=10**(-free_space_loss(length,settings.frequency_mhz)/20)
     phase=cmath.exp(-1j*2*pi*settings.frequency_mhz*1e6/C*length)
     return Ray(tuple(points),spreading*phase*factor*reflection,
@@ -203,8 +228,7 @@ def predict(model,a,b,settings=RadioSettings()):
     margin=min(rx-settings.sensitivity_dbm,sinr-settings.required_sinr_db)-settings.fade_margin_db
     used={(floor.number,w.id):w.material for floor in model.floors for w in floor.walls}
     materials={used[k] for ray in rays for k in ray.wall_ids}
-    if any(ray.slabs for ray in rays):
-        materials.add(Material.CONCRETE)
+    materials.update(model.floor(n).slab_material for ray in rays for n in ray.slabs)
     materials.update(w.material for floor in model.floors for w in floor.walls
                      if any(r.reflected_wall==w.id for r in rays))
     extrapolated=tuple(sorted(m.value for m in materials if settings.frequency_mhz/1000<MATERIALS[m][4]))

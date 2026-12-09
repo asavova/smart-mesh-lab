@@ -95,3 +95,11 @@ python -m smart_mesh.browser
 ```
 
 Open http://127.0.0.1:8765 . Node is needed only to build; Python serves all local assets. Use --catalog PATH to import a full local Z-Wave JS devices directory. Browser supports DXF upload, device placement and dragging, floor navigation, inspection, catalog identity, route calculation and both legacy examples. Browser layout is in memory only. First install requires internet, runtime does not.
+
+## Survey-derived property
+
+Open examples/matsell_cottage.dxf, or select Matsell Cottage in the browser example menu. This simplified two-level model is transcribed from the Historic American Buildings Survey IL-1184 (https://tile.loc.gov/storage-services/master/pnp/habshaer/il/il0700/il0717/data/il0717data.pdf, printed pages 6–10 and 13–14). The adjacent source JSON distinguishes reported dimensions and materials from estimates. This is not a survey-grade reconstruction: wall centreline locations are approximate and the loft roof slopes are simplified. The original drawing and narrative have a six-inch overall-length discrepancy; the drawing was used. Source: Library of Congress/HABS; federal survey public domain. The existing modern plans are still synthetic.
+
+Optional physical slab geometry: F1_SLAB_WOOD (or CONCRETE, BRICK, DRYWALL) LINE diagonal from opposite corners defines the slab above Floor 1. F1_SLAB_VOID diagonal marks a rectangular stair opening; multiple voids are supported. The physical RF engine clips each ray to the slab and subtracts the union of void intervals. Without explicit geometry, a continuous rectangular concrete slab is assumed. The legacy model is unchanged.
+
+The CI workflow downloads the pinned full upstream catalog, verifies the identity importer against it and publishes a downloadable zwave-js-full-catalog artifact with its MIT licence. Unzip and select packages/config/config/devices in the app. No runtime network access is required.

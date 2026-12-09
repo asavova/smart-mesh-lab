@@ -6,7 +6,7 @@ import re
 
 import ezdxf
 
-from .geometry import (DisplayArc, DisplayEntity, DisplayKind, DisplayLine,
+from .geometry import (Bounds, DisplayArc, DisplayEntity, DisplayKind, DisplayLine,
                        DisplayText, Floor, Material, Point, Property, Segment, Wall, WallType)
 
 
@@ -41,6 +41,9 @@ class _FloorBuilder:
     stairs: list[Point] = field(default_factory=list)
     level: tuple[float, float, float] | None = None
     wall_dimensions_explicit: bool = True
+    slab_material: Material = Material.CONCRETE
+    slab_bounds: Bounds | None = None
+    slab_voids: list[Bounds] = field(default_factory=list)
 
 
 def _point(vector) -> Point:
@@ -81,6 +84,24 @@ def _display(entity, kind: DisplayKind) -> DisplayEntity:
 
 def _consume(entity, floor: int, role: str, builder: _FloorBuilder) -> None:
     entity_type = entity.dxftype()
+    if role.startswith("SLAB_"):
+        if entity_type != "LINE":
+            raise PlanImportError("Slab rectangles require a diagonal LINE")
+        segment = _segment(entity)
+        bounds = Bounds.enclosing([segment.start, segment.end])
+        if bounds.right-bounds.left <= 1e-8 or bounds.top-bounds.bottom <= 1e-8:
+            raise PlanImportError("Slab rectangle has no area")
+        if role == "SLAB_VOID":
+            builder.slab_voids.append(bounds)
+        else:
+            if builder.slab_bounds is not None:
+                raise PlanImportError("One explicit slab rectangle per floor is supported")
+            try:
+                builder.slab_material = Material[role.removeprefix("SLAB_")]
+            except KeyError as exc:
+                raise PlanImportError("Invalid slab material") from exc
+            builder.slab_bounds = bounds
+        return
     if role.startswith("LEVEL_"):
         match = LEVEL_LAYER.fullmatch(role)
         if not match or entity_type != "POINT" or _point(entity.dxf.location) != Point(0, 0):
@@ -156,8 +177,16 @@ def load_plan(path: str | Path) -> Property:
                 raise PlanImportError(f"Floor {n} elevation must follow the preceding slab")
             if any(w.height > h + 1e-6 for w in builder.walls):
                 raise PlanImportError(f"Floor {n} contains a wall taller than its clear height")
+            if builder.slab_voids and builder.slab_bounds is None:
+                raise PlanImportError("Explicit slab rectangle required for openings")
+            if builder.slab_bounds:
+                b = builder.slab_bounds
+                if any(v.left < b.left or v.right > b.right or v.bottom < b.bottom or v.top > b.top
+                       for v in builder.slab_voids):
+                    raise PlanImportError("Slab void extends outside slab rectangle")
             floors.append(Floor(n, tuple(builder.walls), tuple(builder.display),
-                                tuple(builder.stairs), z, h, slab, explicit))
+                                tuple(builder.stairs), z, h, slab, explicit,
+                                builder.slab_material, builder.slab_bounds, tuple(builder.slab_voids)))
             next_elevation = z + h + slab
         floors = tuple(floors)
         result = Property(source, floors)
