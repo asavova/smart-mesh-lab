@@ -10,7 +10,7 @@ from uuid import uuid4
 from .catalog import load_catalog
 from .geometry import Point, DisplayArc, DisplayLine
 from .importer import load_plan
-from .network import Installation, DeviceKind, find_route
+from .network import Installation, DeviceKind, find_route, DEFAULT_HOME
 from .optimizer import assess, optimise
 from .profiles import PROFILES
 from .rf import RadioSettings
@@ -43,7 +43,8 @@ def installation_from_payload(model,payload):
         if client_id in ids:
             raise ValueError("Duplicate device ID")
         device=installation.add(DeviceKind(item["kind"]),int(item["floor"]),
-                                Point(float(item["x"]),float(item["y"])),str(item["name"]))
+                                Point(float(item["x"]),float(item["y"])),str(item["name"]),
+                                int(item.get("home_id",DEFAULT_HOME)),item.get("controller_role"))
         installation.enable(device.id,bool(item["enabled"]))
         if item.get("model_id"):
             installation.set_model(device.id,item["model_id"])
@@ -51,9 +52,10 @@ def installation_from_payload(model,payload):
             installation.set_catalog(device.id,item["catalog_id"])
         installation.set_radio_overrides(device.id,item.get("mount_height"),
                                          item.get("tx_override"),item.get("sensitivity_override"))
+        caps={k:item[k] for k in ("generation","rates","listening","routing","beaming","wake_ms","security","region") if k in item}
+        if caps:
+            installation.set_capabilities(device.id,**caps)
         ids[client_id]=device.id
-    if len(ids)>232:
-        raise ValueError("Classic mesh supports at most 232 nodes")
     return installation,ids
 
 
@@ -85,7 +87,10 @@ def network_payload(model,payload):
     health=assess(installation,cache)
     target=payload.get("target")
     route=None if target is None else route_payload(find_route(installation,ids[int(target)],cache),reverse)
-    return {"health":health_payload(health,reverse),"route":route}
+    return {"health":health_payload(health,reverse),"route":route,
+            "networks":[{"home_id":home,"nodes":len(installation.members(home)),
+                         "primary":reverse[installation.primary(home).id] if installation.primary(home) else None}
+                        for home in installation.home_ids]}
 
 
 def optimisation_payload(model,payload):

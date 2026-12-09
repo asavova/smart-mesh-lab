@@ -111,3 +111,7 @@ Drag any placed controller, plug, repeater or sensor on its floor, including the
 The network overview shows every enabled non-controller node, including repeaters. Click a status row to display its route. Optimise network searches up to 36 candidate positions across enabled controllers and mains forwarding nodes, or use Optimise selected placement for one device. The search maximises reachable enabled nodes first, worst bidirectional route margin second, mean margin third, and lower hop count last. It proposes one relocation on the current floor and does not change anything until approved. It never relocates sensors or adds equipment. Limited to 16 installed nodes for the search; this is a bounded heuristic, not a proof of global optimality. Candidate points are in the indoor bounding rectangle, with clearance from walls and other devices; room polygons, outlets, cable access and mounting constraints must be checked by the installer. Existing legacy example networks remain demonstration scenarios; physical RF is the default for new properties.
 
 Show all routed links draws the union of the active routes in blue; selected route is highlighted in green. Red/green node borders reflect estimated reachability. This is a route overlay, not an exhaustive neighbor graph. One classic Home ID/network per property is retained.
+
+## Classic protocol scope
+
+See [protocol constraints and assumptions](docs/protocol.md). Minimum-equipment optimisation is deliberately deferred; see [design](docs/minimum-equipment.md). Existing relocation search remains available.

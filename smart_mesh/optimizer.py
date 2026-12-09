@@ -54,7 +54,7 @@ def assess(installation, cache=None):
     if cache is None:
         cache = {}
     return Health(tuple(HealthRow(d.id,d.enabled,find_route(installation,d.id,cache))
-                        for d in installation.devices if d.kind != DeviceKind.CONTROLLER))
+                        for d in installation.devices if not d.is_primary))
 
 
 @dataclass(frozen=True)
@@ -101,14 +101,14 @@ def optimise(installation, selected_id=None, max_trials=MAX_TRIALS):
         raise ValueError(f"Placement search is limited to {MAX_DEVICES} devices")
     if not 1<=max_trials<=MAX_TRIALS:
         raise ValueError("Invalid trial limit")
-    if installation.controller is None or not installation.controller.enabled:
+    if not any(d.is_primary and d.enabled for d in installation.devices):
         raise ValueError("An enabled controller is required")
     cache={}
     before=assess(installation,cache)
     if not before.active:
         raise ValueError("Install at least one enabled device besides the controller")
     movable=[d for d in installation.devices if d.enabled
-             and (d.kind==DeviceKind.CONTROLLER or d.kind.forwards)
+             and (d.kind==DeviceKind.CONTROLLER or d.forwards)
              and (selected_id is None or d.id==selected_id)]
     if not movable:
         raise ValueError("Select an enabled controller, plug or repeater")

@@ -26,10 +26,24 @@ class DeviceKind(str, Enum):
     PLUG = "Smart plug"
     REPEATER = "Dedicated repeater"
     SENSOR = "Battery sensor"
+    SWITCH = "Light switch"
+    DIMMER = "Dimmer"
+    LOCK = "Door lock"
+    THERMOSTAT = "Radiator thermostat"
 
     @property
     def forwards(self) -> bool:
-        return self in (DeviceKind.PLUG, DeviceKind.REPEATER)
+        return self in (DeviceKind.PLUG, DeviceKind.REPEATER, DeviceKind.SWITCH, DeviceKind.DIMMER)
+
+
+class Listening(str, Enum):
+    ALWAYS = "AL"
+    FREQUENT = "FL"
+    SLEEPING = "NL"
+
+
+EU_RATES = {9.6: 868.42, 40: 868.4, 100: 869.85}
+DEFAULT_HOME = 0xA0000001
 
 
 @dataclass(frozen=True)
@@ -45,6 +59,25 @@ class Device:
     mount_height: float | None = None
     tx_override: float | None = None
     sensitivity_override: float | None = None
+    home_id: int = DEFAULT_HOME
+    node_id: int = 0
+    controller_role: str | None = None
+    generation: str = "unknown"
+    rates: tuple[float, ...] = (9.6, 40, 100)
+    listening: Listening = Listening.AL
+    routing: bool = True
+    beaming: bool = True
+    wake_ms: int = 1000
+    security: tuple[str, ...] = ()
+    region: str = "EU"
+
+    @property
+    def forwards(self):
+        return self.listening == Listening.AL and self.routing
+
+    @property
+    def is_primary(self):
+        return self.kind == DeviceKind.CONTROLLER and self.controller_role == "primary"
 
 
 def placement_bounds(property_model: Property, floor_number: int) -> Bounds:
@@ -69,7 +102,67 @@ class Installation:
 
     @property
     def controller(self) -> Device | None:
-        return next((d for d in self.devices if d.kind == DeviceKind.CONTROLLER), None)
+        return self.primary(DEFAULT_HOME)
+
+    @property
+    def home_ids(self):
+        return tuple(sorted({DEFAULT_HOME, *(d.home_id for d in self.devices)}))
+
+    def primary(self, home_id):
+        return next((d for d in self.devices if d.home_id == home_id and d.is_primary), None)
+
+    def members(self, home_id):
+        return tuple(d for d in self.devices if d.home_id == home_id)
+
+    def _check_membership(self, kind, home_id, role, excluding=None):
+        if not isinstance(home_id, int) or not 1 <= home_id <= 0xffffffff:
+            raise ValueError("Home ID must be a nonzero 32-bit integer")
+        members = [d for d in self.members(home_id) if d.id != excluding]
+        if len(members) >= 232:
+            raise ValueError("Classic mesh supports at most 232 nodes per Home ID")
+        if kind == DeviceKind.CONTROLLER:
+            if role not in ("primary", "secondary"):
+                raise ValueError("Controller role must be primary or secondary")
+            if role == "primary" and any(d.is_primary for d in members):
+                raise ValueError("Only one controller is allowed per property network as primary")
+        elif role is not None:
+            raise ValueError("Only controllers have controller roles")
+        used = {d.node_id for d in members}
+        return next(i for i in range(1,233) if i not in used)
+
+    def assign_network(self, device_id, home_id, role=None):
+        d = self.get(device_id)
+        role = (role or d.controller_role or "primary") if d.kind == DeviceKind.CONTROLLER else None
+        node = self._check_membership(d.kind, home_id, role, d.id)
+        return self._replace(d.id, home_id=home_id, controller_role=role,
+                             node_id=d.node_id if d.home_id==home_id else node)
+
+    def set_capabilities(self, device_id, *, generation="unknown", rates=(9.6,40,100),
+                         listening=None, routing=None, beaming=None, wake_ms=1000,
+                         security=(), region="EU"):
+        d = self.get(device_id)
+        rates = tuple(sorted(set(float(r) for r in rates)))
+        if not rates or any(r not in EU_RATES for r in rates):
+            raise ValueError("Unsupported classic data rate")
+        if generation not in ("unknown","300","500","700","800"):
+            raise ValueError("Unknown hardware generation")
+        mode = Listening(listening) if listening is not None else d.listening
+        routing = d.routing if routing is None else bool(routing)
+        beaming = d.beaming if beaming is None else bool(beaming)
+        if mode != Listening.AL and routing:
+            raise ValueError("Sleeping devices cannot forward")
+        if d.kind == DeviceKind.CONTROLLER and mode != Listening.AL:
+            raise ValueError("Only always-listening controllers are modeled")
+        if wake_ms not in (250,1000):
+            raise ValueError("FLiRS interval must be 250 or 1000 ms")
+        security=tuple(sorted(set(security)))
+        if any(s not in ("S0","S2 Unauthenticated","S2 Authenticated","S2 Access") for s in security):
+            raise ValueError("Unsupported security class")
+        if region != "EU":
+            raise ValueError("Only EU classic radio channels are modeled")
+        return self._replace(d.id,generation=generation,rates=rates,listening=mode,
+                             routing=routing,beaming=beaming,wake_ms=wake_ms,
+                             security=security,region=region)
 
     def get(self, device_id: int) -> Device:
         return self._devices[device_id]
@@ -80,16 +173,19 @@ class Installation:
                 and bounds.bottom - EPSILON <= point.y <= bounds.top + EPSILON):
             raise ValueError("Place the device within the property on this floor")
 
-    def add(self, kind: DeviceKind, floor: int, point: Point, name: str | None = None) -> Device:
-        if kind == DeviceKind.CONTROLLER and self.controller is not None:
-            raise ValueError("Only one controller is allowed per property")
-        if len(self._devices) >= 232:
-            raise ValueError("Classic mesh supports at most 232 nodes")
+    def add(self, kind: DeviceKind, floor: int, point: Point, name: str | None = None,
+            home_id: int = DEFAULT_HOME, controller_role: str | None = None) -> Device:
+        role = (controller_role or "primary") if kind == DeviceKind.CONTROLLER else controller_role
+        node = self._check_membership(kind,home_id,role)
         self._validate_position(floor, point)
         name = (name if name is not None else f"{kind.value} {self._next_id}").strip()
         if not name:
             raise ValueError("Device name cannot be empty")
-        device = Device(self._next_id, kind, name, floor, point)
+        mode = Listening.SLEEPING if kind == DeviceKind.SENSOR else (
+            Listening.FREQUENT if kind in (DeviceKind.LOCK,DeviceKind.THERMOSTAT) else Listening.AL)
+        device = Device(self._next_id, kind, name, floor, point, home_id=home_id,
+                        node_id=node,controller_role=role,listening=mode,
+                        routing=mode==Listening.AL,beaming=mode==Listening.AL)
         self._devices[device.id] = device
         self._next_id += 1
         return device
@@ -170,6 +266,9 @@ class Link:
     reverse_margin_db: float | None = None
     reverse_rx_dbm: float | None = None
     reverse_sinr_db: float | None = None
+    rate_kbps: float = 40
+    frequency_mhz: float = 868.4
+    compatible: bool = True
 
     @property
     def margin_db(self) -> float:
@@ -179,7 +278,7 @@ class Link:
 
     @property
     def reachable(self) -> bool:
-        return self.margin_db >= -EPSILON
+        return self.compatible and self.margin_db >= -EPSILON
 
 
 @dataclass(frozen=True)
@@ -251,9 +350,10 @@ def radio_parameters(device: Device, settings: RadioSettings):
     return tx, sensitivity
 
 
-def estimate_rf_link(installation: Installation, a: Device, b: Device) -> Link:
+def _estimate_rf_rate(installation: Installation, a: Device, b: Device, rate: float) -> Link:
     model, settings = installation.property, installation.radio
     assert settings is not None
+    settings = replace(settings,frequency_mhz=EU_RATES[rate])
     p = (a.position.x, a.position.y, device_height(model,a))
     q = (b.position.x, b.position.y, device_height(model,b))
     tx_a, rx_a = radio_parameters(a, settings)
@@ -266,7 +366,16 @@ def estimate_rf_link(installation: Installation, a: Device, b: Device) -> Link:
     return Link(a.id,b.id,direct.length,direct.wall_ids,direct.slabs,
                 tx_a+settings.antenna_gain_db-result.rx_dbm,
                 result.margin_db,result.rx_dbm,result.sinr_db,len(result.rays),
-                reverse_margin,reverse_rssi,reverse_sinr)
+                reverse_margin,reverse_rssi,reverse_sinr,rate,EU_RATES[rate])
+
+
+def estimate_rf_link(installation: Installation, a: Device, b: Device) -> Link:
+    common = sorted(set(a.rates)&set(b.rates), reverse=True) if a.region==b.region else []
+    if not common:
+        return Link(a.id,b.id,0,(),(),0,compatible=False)
+    links=[_estimate_rf_rate(installation,a,b,rate) for rate in common]
+    return next((link for link in links if link.reachable),
+                max(links,key=lambda link:link.margin_db))
 
 
 def reverse_link(link: Link) -> Link:
@@ -283,18 +392,27 @@ def cached_link(installation, a, b, cache):
     # property and one evaluation, never retained across unrelated properties.
     if a.id > b.id:
         return reverse_link(cached_link(installation, b, a, cache))
-    key = (a,b)
+    key = (a,b,installation.radio)
     if cache is not None and key in cache:
         return cache[key]
     link = estimate_rf_link(installation,a,b) if installation.radio is not None else estimate_link(installation.property,a,b)
+    common = set(a.rates)&set(b.rates)
+    if not common or a.region!=b.region:
+        link=replace(link,compatible=False)
+    elif installation.radio is None:
+        rate=max(common)
+        link=replace(link,rate_kbps=rate,frequency_mhz=EU_RATES[rate])
     if cache is not None:
         cache[key] = link
     return link
 
 
-def find_route(installation: Installation, target_id: int, cache=None) -> Route:
+def find_route(installation: Installation, target_id: int, cache=None, source_id=None,
+               excluded_edges=()) -> Route:
     target = installation.get(target_id)
-    controller = installation.controller
+    controller = installation.primary(target.home_id) if source_id is None else installation.get(source_id)
+    if controller is not None and controller.home_id != target.home_id:
+        return Route(reason="Different Home IDs: no cross-network forwarding")
     if controller is None:
         return Route(reason="No controller installed")
     if not controller.enabled:
@@ -303,12 +421,17 @@ def find_route(installation: Installation, target_id: int, cache=None) -> Route:
         return Route(reason="Selected device is disabled")
     if target.id == controller.id:
         return Route((controller.id,), ())
-    nodes = sorted((d for d in installation.devices if d.enabled
-                    and (d.kind.forwards or d.id in (controller.id, target.id))),
+    nodes = sorted((d for d in installation.members(target.home_id) if d.enabled
+                    and (d.forwards or d.id in (controller.id, target.id))),
                    key=lambda d: d.id)
     graph: dict[int, dict[int, Link]] = {d.id: {} for d in nodes}
     for index, a in enumerate(nodes):
         for b in nodes[index + 1:]:
+            if frozenset((a.id,b.id)) in excluded_edges:
+                continue
+            if (a.id==target.id and target.listening==Listening.FREQUENT and not b.beaming
+                    or b.id==target.id and target.listening==Listening.FREQUENT and not a.beaming):
+                continue
             link = cached_link(installation,a,b,cache)
             if link.reachable:
                 graph[a.id][b.id] = link
