@@ -33,6 +33,7 @@ def test_catalog_install_atomic_and_offline_reuse(tmp_path,monkeypatch):
     result=catalog.install_full_catalog()
     assert len(result)==1 and result[0].label=="Test device"
     assert (root/"LICENSE").is_file()
+    assert (root/"catalog-index.json").is_file()
     assert json.loads((root/"SOURCE.json").read_text())["revision"]==catalog.REVISION
     def forbidden(path):
         pytest.fail("A valid cached catalogue must not be downloaded again")
@@ -59,3 +60,13 @@ def test_catalog_rejects_incomplete_download(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match="Expected 2 catalogue records"):
         catalog.install_full_catalog(root)
     assert not root.exists()
+
+
+def test_catalog_index_is_rebuilt_if_corrupt(tmp_path,monkeypatch):
+    root=tmp_path/"full-catalog"
+    monkeypatch.setattr(catalog,"EXPECTED_RECORDS",1)
+    monkeypatch.setattr(catalog,"_download_archive",lambda path:archive(path,fixture_entries()))
+    first=catalog.install_full_catalog(root)
+    (root/"catalog-index.json").write_text("broken",encoding="utf-8")
+    assert catalog.install_full_catalog(root)==first
+    assert json.loads((root/"catalog-index.json").read_text())["revision"]==catalog.REVISION

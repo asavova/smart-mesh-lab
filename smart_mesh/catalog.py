@@ -1,11 +1,11 @@
 """Offline identity metadata importer for Z-Wave JS configs (JSON5)."""
-from dataclasses import dataclass
+from dataclasses import dataclass, asdict
 from pathlib import Path
 import json
 import os
 import shutil
 import tarfile
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, NamedTemporaryFile
 from threading import Lock
 from urllib.request import urlopen
 import json5
@@ -43,9 +43,7 @@ def load_catalog(root=None):
         full=FULL_CATALOG_ROOT/DEVICE_DIR
         if full.is_dir():
             try:
-                products=load_catalog(full)
-                if len(products)==EXPECTED_RECORDS:
-                    return products
+                return _load_full_catalog(FULL_CATALOG_ROOT)
             except ValueError:
                 pass
         root=DEFAULT_CATALOG
@@ -58,7 +56,11 @@ def load_catalog(root=None):
         if "templates" in relative.parts:
             continue
         try:
-            value=json5.loads(path.read_text(encoding="utf-8-sig"))
+            text=path.read_text(encoding="utf-8-sig")
+            try:
+                value=json.loads(text)
+            except json.JSONDecodeError:
+                value=json5.loads(text)
         except (ValueError,OSError) as exc:
             raise ValueError(f"Cannot read catalog record {relative}: {exc}") from exc
         if not isinstance(value,dict) or not all(k in value for k in
@@ -72,6 +74,46 @@ def load_catalog(root=None):
                         str(value["manufacturerId"]),variants,
                         str(firmware.get("min","")),str(firmware.get("max",""))))
     return tuple(products)
+
+
+def _write_index(root,products):
+    """Derived identity index; upstream JSON5 source and license remain intact."""
+    index=root/"catalog-index.json"
+    temp=None
+    try:
+        with NamedTemporaryFile(mode="w",encoding="utf-8",dir=root,prefix=".index-",delete=False) as stream:
+            temp=Path(stream.name)
+            json.dump({"revision":REVISION,"products":[asdict(p) for p in products]},stream,
+                      ensure_ascii=False,separators=(",",":"))
+        os.replace(temp,index)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def _load_full_catalog(root):
+    root=Path(root)
+    if not (root/"LICENSE").is_file() or not (root/DEVICE_DIR).is_dir():
+        raise ValueError("Full catalogue source directory or license is missing")
+    try:
+        with (root/"catalog-index.json").open(encoding="utf-8") as stream:
+            value=json.load(stream)
+        if value["revision"]!=REVISION or len(value["products"])!=EXPECTED_RECORDS:
+            raise ValueError("Catalogue index version/count mismatch")
+        products=tuple(CatalogProduct(**{**p,"variants":tuple(tuple(v) for v in p["variants"])})
+                       for p in value["products"])
+        if len({p.key for p in products})!=EXPECTED_RECORDS:
+            raise ValueError("Duplicate catalogue keys")
+        return products
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        products=load_catalog(root/DEVICE_DIR)
+        if len(products)!=EXPECTED_RECORDS:
+            raise ValueError("Existing full-catalog folder is incomplete or a different revision; move it aside and retry")
+        try:
+            _write_index(root,products)
+        except OSError:
+            pass  # Read-only imported directories remain usable.
+        return products
 
 
 def _download_archive(path):
@@ -118,10 +160,7 @@ def install_full_catalog(root=None):
     root=Path(root) if root is not None else FULL_CATALOG_ROOT
     with _INSTALL_LOCK:
         if root.exists():
-            existing=load_catalog(root/DEVICE_DIR)
-            if len(existing)!=EXPECTED_RECORDS:
-                raise ValueError("Existing full-catalog folder is incomplete or a different revision; move it aside and retry")
-            return existing
+            return _load_full_catalog(root)
         root.parent.mkdir(parents=True,exist_ok=True)
         try:
             with TemporaryDirectory(prefix=".catalog-",dir=root.parent) as temp:
@@ -138,6 +177,7 @@ def install_full_catalog(root=None):
                     "repository":"https://github.com/zwave-js/zwave-js",
                     "revision":REVISION,"license":"MIT","scope":"Full device identity catalogue"
                 },indent=2)+"\n",encoding="utf-8")
+                _write_index(staged,products)
                 os.replace(staged,root)
                 return products
         except (OSError,tarfile.TarError,EOFError) as exc:
