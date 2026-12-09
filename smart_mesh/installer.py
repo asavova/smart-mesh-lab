@@ -154,6 +154,8 @@ class InstallerWindow(PlanWindow):
             super().open_plan(path)
         finally:
             self._syncing = False
+        self._device_items.clear()
+        self._route_items.clear()
         self.installation = Installation(self.property_model)
         self.selected_id = self.tested_id = None
         self.route = None
@@ -162,8 +164,13 @@ class InstallerWindow(PlanWindow):
         self.refresh()
 
     def switch_floor(self, index):
-        super().switch_floor(index)
-        if self._ready and self.installation is not None and not self._syncing:
+        was_syncing = self._syncing
+        self._syncing = True
+        try:
+            super().switch_floor(index)
+        finally:
+            self._syncing = was_syncing
+        if index >= 0 and self._ready and self.installation is not None and not was_syncing:
             self._device_items.clear()
             self._route_items.clear()
             self.refresh()

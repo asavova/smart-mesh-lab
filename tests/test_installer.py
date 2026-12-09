@@ -2,7 +2,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -71,3 +71,26 @@ def test_place_rename_and_remove(window):
     assert window.installation.get(plug.id).name == "Kitchen plug"
     window.remove_button.click()
     assert len(window.installation.devices) == 1
+
+
+def test_drag_device_on_plan(window):
+    window.open_example(GATE)
+    plug = window.installation.devices[1]
+    view = window.view
+    start = view.mapFromScene(QPointF(plug.position.x, -plug.position.y))
+    end = view.mapFromScene(QPointF(GATE_PLUG_POSITION.x, -GATE_PLUG_POSITION.y))
+    QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(view.viewport(), end, delay=20)
+    QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
+    QApplication.processEvents()
+    assert window.installation.get(plug.id).position.distance_to(GATE_PLUG_POSITION) < .15
+    assert window.route.reachable
+
+
+def test_open_plan_after_selected_device(window):
+    window.open_example(UPSTAIRS)
+    window.open_plan(window.property_model.source)
+    assert not window.installation.devices
+    assert not window._device_items
+    assert not window._route_items
+    assert window.tested_id is None

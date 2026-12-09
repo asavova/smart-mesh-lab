@@ -71,3 +71,41 @@ def test_wall_crossing_is_counted_once_and_reciprocal():
     installation.move(b.id, Point(2.5, 5))
     assert not estimate_link(installation.property, installation.get(a.id),
                              installation.get(b.id)).wall_ids
+
+
+def test_route_priority_and_ties(monkeypatch):
+    from smart_mesh import network
+    installation = load_scenario(GATE)
+    controller, plug, sensor = installation.devices
+    other = installation.add(DeviceKind.REPEATER, 1, Point(5, 6), "Other repeater")
+    edges = {
+        frozenset((controller.id, plug.id)): 22,
+        frozenset((plug.id, sensor.id)): 24,
+        frozenset((controller.id, other.id)): 18,
+        frozenset((other.id, sensor.id)): 20,
+    }
+    def fake_link(model, a, b):
+        return network.Link(a.id, b.id, 1, (), (), edges.get(frozenset((a.id, b.id)), 100))
+    monkeypatch.setattr(network, "estimate_link", fake_link)
+    assert find_route(installation, sensor.id).ids == (controller.id, other.id, sensor.id)
+    edges[frozenset((other.id, sensor.id))] = 24
+    assert find_route(installation, sensor.id).ids == (controller.id, plug.id, sensor.id)
+    edges[frozenset((controller.id, sensor.id))] = 26
+    assert find_route(installation, sensor.id).ids == (controller.id, sensor.id)
+
+
+def test_four_intermediate_repeaters_limit(monkeypatch):
+    from smart_mesh import network
+    installation = load_scenario(GATE)
+    controller, plug, sensor = installation.devices
+    repeaters = [plug] + [installation.add(DeviceKind.REPEATER, 1, Point(6, 6), f"R{i}") for i in range(4)]
+    chain = [controller, *repeaters, sensor]
+    edges = {frozenset((a.id, b.id)) for a, b in zip(chain, chain[1:])}
+    def fake_link(model, a, b):
+        return network.Link(a.id, b.id, 1, (), (), 10 if frozenset((a.id, b.id)) in edges else 100)
+    monkeypatch.setattr(network, "estimate_link", fake_link)
+    assert not find_route(installation, sensor.id).reachable
+    edges.add(frozenset((controller.id, repeaters[1].id)))
+    route = find_route(installation, sensor.id)
+    assert route.reachable
+    assert len(route.links) == 5
