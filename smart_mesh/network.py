@@ -164,6 +164,15 @@ class Installation:
                              routing=routing,beaming=beaming,wake_ms=wake_ms,
                              security=security,region=region)
 
+    @property
+    def next_id(self):
+        return self._next_id
+
+    def reserve_next_id(self, value):
+        if type(value) is not int or not max([0,*self._devices]) < value <= 2**53-1:
+            raise ValueError("Invalid next device ID")
+        self._next_id=value
+
     def get(self, device_id: int) -> Device:
         return self._devices[device_id]
 
@@ -175,7 +184,7 @@ class Installation:
 
     def add(self, kind: DeviceKind, floor: int, point: Point, name: str | None = None,
             home_id: int = DEFAULT_HOME, controller_role: str | None = None,
-            node_id: int | None = None) -> Device:
+            node_id: int | None = None, device_id: int | None = None) -> Device:
         role = (controller_role or "primary") if kind == DeviceKind.CONTROLLER else controller_role
         node = self._check_membership(kind,home_id,role)
         if node_id is not None:
@@ -183,16 +192,19 @@ class Installation:
                 raise ValueError("Node ID must be unique within its Home ID and between 1 and 232")
             node=node_id
         self._validate_position(floor, point)
+        device_id=self._next_id if device_id is None else device_id
+        if type(device_id) is not int or not 1<=device_id<2**53-1 or device_id in self._devices:
+            raise ValueError("Invalid or duplicate device ID")
         name = (name if name is not None else f"{kind.value} {self._next_id}").strip()
         if not name:
             raise ValueError("Device name cannot be empty")
         mode = Listening.SLEEPING if kind == DeviceKind.SENSOR else (
             Listening.FREQUENT if kind in (DeviceKind.LOCK,DeviceKind.THERMOSTAT) else Listening.ALWAYS)
-        device = Device(self._next_id, kind, name, floor, point, home_id=home_id,
+        device = Device(device_id, kind, name, floor, point, home_id=home_id,
                         node_id=node,controller_role=role,listening=mode,
                         routing=mode==Listening.ALWAYS,beaming=mode==Listening.ALWAYS)
         self._devices[device.id] = device
-        self._next_id += 1
+        self._next_id = max(self._next_id,device.id+1)
         return device
 
     def move(self, device_id: int, point: Point, floor: int | None = None) -> Device:

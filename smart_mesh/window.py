@@ -147,8 +147,10 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Cannot open plan", str(exc))
 
     def open_plan(self, path):
-        model = load_plan(path)
-        # Import before changing the current document so a bad file leaves it intact.
+        self.set_property(load_plan(path))
+
+    def set_property(self, model):
+        # Import/validate before changing the current document.
         self.property_model = model
         with QSignalBlocker(self.tabs):
             while self.tabs.count():

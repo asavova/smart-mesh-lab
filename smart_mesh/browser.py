@@ -14,50 +14,13 @@ from .network import Installation, DeviceKind, find_route, DEFAULT_HOME
 from .optimizer import assess, optimise
 from .profiles import PROFILES
 from .traffic import simulate, workload
+from .project import (plan_payload, installation_from_payload, encode_project, decode_project,
+                      project_from_payload, device_payload, MAX_PROJECT_BYTES)
 from .rf import RadioSettings
 from .scenarios import EXAMPLES, SCENARIOS, populate
 
 WEB=Path(__file__).resolve().parent.parent/"web"
-MAX_BODY=8*1024*1024
-
-
-def plan_payload(model):
-    floors=[]
-    for floor in model.floors:
-        walls=[{**asdict(w),"footprint":[asdict(p) for p in w.footprint],
-                "length":w.length} for w in floor.walls]
-        display=[{**asdict(item),"type":"line" if isinstance(item,DisplayLine)
-                  else "arc" if isinstance(item,DisplayArc) else "text"} for item in floor.display]
-        floors.append({**asdict(floor),"walls":walls,"display":display})
-    return {"name":model.source.name,"bounds":asdict(model.bounds),"floors":floors}
-
-
-def installation_from_payload(model,payload):
-    installation=Installation(model)
-    settings=payload.get("settings",{})
-    if "interference_dbm" in settings:
-        settings = {**settings, "interference_dbm": tuple(settings["interference_dbm"])}
-    installation.radio=RadioSettings(**settings) if payload.get("physical",True) else None
-    ids={}
-    for item in sorted(payload["devices"], key=lambda item: int(item["id"])):
-        client_id=int(item["id"])
-        if client_id in ids:
-            raise ValueError("Duplicate device ID")
-        device=installation.add(DeviceKind(item["kind"]),int(item["floor"]),
-                                Point(float(item["x"]),float(item["y"])),str(item["name"]),
-                                int(item.get("home_id",DEFAULT_HOME)),item.get("controller_role"),item.get("node_id"))
-        installation.enable(device.id,bool(item["enabled"]))
-        if item.get("model_id"):
-            installation.set_model(device.id,item["model_id"])
-        elif item.get("catalog_id"):
-            installation.set_catalog(device.id,item["catalog_id"])
-        installation.set_radio_overrides(device.id,item.get("mount_height"),
-                                         item.get("tx_override"),item.get("sensitivity_override"))
-        caps={k:item[k] for k in ("generation","rates","listening","routing","beaming","wake_ms","security","region") if k in item}
-        if caps:
-            installation.set_capabilities(device.id,**caps)
-        ids[client_id]=device.id
-    return installation,ids
+MAX_BODY=MAX_PROJECT_BYTES
 
 
 def route_payload(route, reverse):
@@ -190,6 +153,18 @@ def make_handler(plans, directory, catalog):
                         path.unlink(missing_ok=True)
                     plans[key]=model
                     self._send(200,{"key":key,"plan":plan_payload(model)})
+                elif self.path=="/api/project/save":
+                    payload=json.loads(self._body())
+                    project=project_from_payload(plans[payload["key"]],payload)
+                    self._send(200,encode_project(project),"application/json; charset=utf-8")
+                elif self.path=="/api/project/open":
+                    project=decode_project(self._body())
+                    key=uuid4().hex+".project"
+                    plans[key]=project.installation.property
+                    self._send(200,{"key":key,"plan":plan_payload(project.installation.property),
+                                    "devices":[device_payload(d) for d in project.installation.devices],
+                                    "radio":asdict(project.installation.radio) if project.installation.radio else None,
+                                    "view":asdict(project.view),"next_id":project.installation.next_id})
                 elif self.path in ("/api/route","/api/network","/api/optimise","/api/traffic"):
                     payload=json.loads(self._body())
                     action={"/api/route":calculate,"/api/network":network_payload,
@@ -197,7 +172,7 @@ def make_handler(plans, directory, catalog):
                     self._send(200,action(plans[payload["key"]],payload))
                 else:
                     self._send(404,{"error":"Not found"})
-            except (ValueError,KeyError,TypeError,OSError) as exc:
+            except (ValueError,KeyError,TypeError,OSError,OverflowError,RecursionError) as exc:
                 self._send(400,{"error":str(exc)})
     return Handler
 
