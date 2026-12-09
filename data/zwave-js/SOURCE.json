@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/zwave-js/zwave-js",
+  "revision": "0f4818b6e8e7dc5c7549c7699e5a96c167c49afd",
+  "license": "MIT",
+  "scope": "Six upstream device files; complete local checkout supported. Identity metadata only."
+}

@@ -7,6 +7,9 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsEllipseIte
                                QVBoxLayout, QWidget)
 
 from .geometry import Point
+from .rf import RadioSettings
+from .catalog import load_catalog
+from PySide6.QtWidgets import QFileDialog, QDoubleSpinBox
 from .network import DeviceKind, Installation, find_route
 from .scenarios import EXAMPLES, GATE, GATE_PLUG_POSITION, SCENARIOS, populate
 from .view import make_pen, plan_point, scene_point, WallItem
@@ -66,6 +69,7 @@ class InstallerWindow(PlanWindow):
         self._route_items = []
         self._syncing = False
         self._ready = False
+        self.catalog = load_catalog()
         super().__init__(None)
         self.resize(1350, 830)
         self._build_palette()
@@ -95,6 +99,19 @@ class InstallerWindow(PlanWindow):
         cancel.clicked.connect(self.cancel_placement)
         layout.addWidget(cancel)
         layout.addSpacing(8)
+        layout.addWidget(QLabel("RF MODEL"))
+        self.radio_mode = QComboBox()
+        self.radio_mode.addItems(["Physical RF (unvalidated)", "Legacy demonstration"])
+        self.radio_mode.currentIndexChanged.connect(self.change_radio)
+        layout.addWidget(self.radio_mode)
+        self.interference = QDoubleSpinBox()
+        self.interference.setRange(-150,0)
+        self.interference.setValue(-150)
+        self.interference.setSuffix(" dBm")
+        self.interference.setToolTip("Received in-channel interferer power; -150 disables")
+        self.interference.valueChanged.connect(self.change_radio)
+        layout.addWidget(QLabel("In-channel interference"))
+        layout.addWidget(self.interference)
         layout.addWidget(QLabel("EXAMPLE NETWORKS"))
         self.scenario_choice = QComboBox()
         for scenario in SCENARIOS:
@@ -124,6 +141,12 @@ class InstallerWindow(PlanWindow):
         self.device_name.setPlaceholderText("Device name")
         self.device_name.editingFinished.connect(self.rename_selected)
         form.addWidget(self.device_name)
+        self.product_choice = QComboBox()
+        self.product_choice.currentIndexChanged.connect(self.assign_product)
+        form.addWidget(self.product_choice)
+        import_catalog = QPushButton("Import Z-Wave JS catalog")
+        import_catalog.clicked.connect(self.import_catalog)
+        form.addWidget(import_catalog)
         self.device_details = QLabel("Select a device")
         self.device_details.setWordWrap(True)
         form.addWidget(self.device_details)
@@ -157,6 +180,9 @@ class InstallerWindow(PlanWindow):
         self._device_items.clear()
         self._route_items.clear()
         self.installation = Installation(self.property_model)
+        with QSignalBlocker(self.radio_mode):
+            self.radio_mode.setCurrentIndex(0)
+        self.installation.radio = self.radio_settings()
         self.selected_id = self.tested_id = None
         self.route = None
         self.cancel_placement()
@@ -268,6 +294,9 @@ class InstallerWindow(PlanWindow):
 
     def open_example(self, scenario):
         self.open_plan(EXAMPLES / scenario.file)
+        with QSignalBlocker(self.radio_mode):
+            self.radio_mode.setCurrentIndex(1)
+        self.installation.radio = None
         populate(self.installation, scenario)
         self.move_example_button.setVisible(scenario == GATE)
         self.select_device(self.installation.devices[-1].id)
@@ -278,6 +307,33 @@ class InstallerWindow(PlanWindow):
         if plug is not None:
             self.move_device(plug.id, GATE_PLUG_POSITION)
 
+    def radio_settings(self):
+        value = self.interference.value()
+        return RadioSettings(interference_dbm=() if value <= -150 else (value,))
+
+    def change_radio(self, *_):
+        if self.installation is None:
+            return
+        self.installation.radio = self.radio_settings() if self.radio_mode.currentIndex() == 0 else None
+        self.refresh()
+
+    def import_catalog(self):
+        path = QFileDialog.getExistingDirectory(self, "Choose Z-Wave JS config/devices directory")
+        if not path:
+            return
+        try:
+            self.catalog = load_catalog(path)
+        except ValueError as exc:
+            self.statusBar().showMessage(str(exc), 6000)
+            return
+        self._update_device_inspector()
+
+    def assign_product(self, index):
+        if self.selected_id is None or self._syncing or index < 0:
+            return
+        self.installation.set_catalog(self.selected_id, self.product_choice.itemData(index))
+        self.refresh()
+
     def _update_device_inspector(self):
         device = (self.installation.get(self.selected_id)
                   if self.installation is not None and self.selected_id is not None else None)
@@ -286,6 +342,13 @@ class InstallerWindow(PlanWindow):
         with QSignalBlocker(self.device_name), QSignalBlocker(self.enabled_box):
             self.device_name.setText(device.name if device else "")
             self.enabled_box.setChecked(device.enabled if device else False)
+        with QSignalBlocker(self.product_choice):
+            self.product_choice.clear()
+            self.product_choice.addItem("Generic RF profile", None)
+            for product in self.catalog:
+                self.product_choice.addItem(product.display_name, product.key)
+            self.product_choice.setCurrentIndex(max(0,self.product_choice.findData(device.catalog_id if device else None)))
+            self.product_choice.setEnabled(device is not None)
         if device:
             self.device_details.setText(f"{device.kind.value} | Floor {device.floor}\n"
                                         f"X {device.position.x:.2f} m · Y {device.position.y:.2f} m")
@@ -347,6 +410,8 @@ class InstallerWindow(PlanWindow):
             return
         margin = self.route.weakest_margin
         detail = f" · weakest margin {margin:.1f} dB" if margin is not None else ""
+        if self.installation.radio is not None and self.route.links:
+            detail += f"\nRF min RSSI {min(l.rx_dbm for l in self.route.links):.1f} dBm"
         self.route_status.setText(f"Estimated: {target.name} — reachable\n{len(self.route.links)} hop(s){detail}")
         for i, device_id in enumerate(self.route.ids):
             d = self.installation.get(device_id)

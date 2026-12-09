@@ -5,6 +5,7 @@ from enum import Enum
 from math import hypot, log10, sqrt, isfinite
 
 from .geometry import Bounds, DisplayKind, DisplayLine, Material, Point, Property
+from .rf import RadioSettings, predict
 
 # Illustrative indoor planning assumptions, not a radio measurement or certification.
 REFERENCE_DISTANCE = 1.0
@@ -38,6 +39,7 @@ class Device:
     floor: int
     position: Point
     enabled: bool = True
+    catalog_id: str | None = None
 
 
 def placement_bounds(property_model: Property, floor_number: int) -> Bounds:
@@ -54,6 +56,7 @@ class Installation:
         self.property = property_model
         self._devices: dict[int, Device] = {}
         self._next_id = 1
+        self.radio: RadioSettings | None = None
 
     @property
     def devices(self) -> tuple[Device, ...]:
@@ -98,6 +101,9 @@ class Installation:
     def enable(self, device_id: int, enabled: bool) -> Device:
         return self._replace(device_id, enabled=bool(enabled))
 
+    def set_catalog(self, device_id: int, catalog_id: str | None):
+        return self._replace(device_id, catalog_id=catalog_id)
+
     def remove(self, device_id: int):
         del self._devices[device_id]
 
@@ -115,10 +121,14 @@ class Link:
     wall_ids: tuple[tuple[int, str], ...]
     slabs: tuple[int, ...]
     loss_db: float
+    rf_margin: float | None = None
+    rx_dbm: float | None = None
+    sinr_db: float | None = None
+    ray_count: int = 0
 
     @property
     def margin_db(self) -> float:
-        return LINK_BUDGET_DB - self.loss_db
+        return self.rf_margin if self.rf_margin is not None else LINK_BUDGET_DB - self.loss_db
 
     @property
     def reachable(self) -> bool:
@@ -182,6 +192,18 @@ def estimate_link(model: Property, a: Device, b: Device) -> Link:
     return Link(a.id, b.id, distance, tuple(walls), tuple(slabs), loss)
 
 
+def estimate_rf_link(installation: Installation, a: Device, b: Device) -> Link:
+    model, settings = installation.property, installation.radio
+    assert settings is not None
+    p = (a.position.x, a.position.y, device_height(model,a))
+    q = (b.position.x, b.position.y, device_height(model,b))
+    result = predict(model,p,q,settings)
+    direct = result.rays[0]
+    return Link(a.id,b.id,direct.length,direct.wall_ids,direct.slabs,
+                settings.tx_dbm+settings.antenna_gain_db-result.rx_dbm,
+                result.margin_db,result.rx_dbm,result.sinr_db,len(result.rays))
+
+
 def find_route(installation: Installation, target_id: int) -> Route:
     target = installation.get(target_id)
     controller = installation.controller
@@ -199,7 +221,7 @@ def find_route(installation: Installation, target_id: int) -> Route:
     graph: dict[int, dict[int, Link]] = {d.id: {} for d in nodes}
     for index, a in enumerate(nodes):
         for b in nodes[index + 1:]:
-            link = estimate_link(installation.property, a, b)
+            link = estimate_rf_link(installation, a, b) if installation.radio is not None else estimate_link(installation.property, a, b)
             if link.reachable:
                 graph[a.id][b.id] = link
                 graph[b.id][a.id] = replace(link, source=b.id, target=a.id)
