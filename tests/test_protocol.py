@@ -74,3 +74,37 @@ def test_flirs_and_cached_route_outage():
     assert any(e["event"]=="cached route" for e in r.events)
     assert r.explorations==1
     assert i.get(p.id).enabled
+
+
+def test_two_network_example():
+    from smart_mesh.scenarios import MULTI_HOME
+    i=load_scenario(MULTI_HOME)
+    assert len(i.home_ids)==2
+    for d in i.devices:
+        if not d.is_primary:
+            route=find_route(i,d.id)
+            assert all(i.get(n).home_id==d.home_id for n in route.ids)
+    r=simulate(i,workload(i,2))
+    assert r.offered==8
+    assert r.delivery_ratio==r.delivered/r.offered
+
+
+def test_physical_hidden_terminal_interference(monkeypatch):
+    from smart_mesh.rf import RadioSettings
+    from smart_mesh import traffic
+    from types import SimpleNamespace
+    i=load_scenario(GATE)
+    c,p,s=i.devices
+    other=i.add(DeviceKind.CONTROLLER,1,Point(3,3),home_id=DEFAULT_HOME+1)
+    end=i.add(DeviceKind.SWITCH,1,Point(4,3),home_id=other.home_id)
+    i.radio=RadioSettings(reflections=False)
+    # Force two transmitters to be hidden from each other but strong at
+    # their respective receivers. The routing engine itself is unchanged.
+    def propagation(model,a,b,settings):
+        hidden={tuple(a[:2]),tuple(b[:2])}=={(2,2),(3,3)}
+        return SimpleNamespace(rx_dbm=-100 if hidden else -55)
+    monkeypatch.setattr(traffic,"predict",propagation)
+    r=simulate(i,[Packet(1,c.id,p.id,0),Packet(2,other.id,end.id,0)])
+    assert r.collisions>=1
+    assert any(e["event"]=="interference collision" for e in r.events)
+    assert all(0<=v<=1 for v in r.channel_utilisation.values())

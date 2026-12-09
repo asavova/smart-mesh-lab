@@ -166,7 +166,8 @@ def make_handler(plans, directory, catalog):
                     self._send(200,{"key":scenario.file,"plan":plan_payload(model),
                                     "devices":[{"id":d.id,"kind":d.kind,"name":d.name,
                                                 "floor":d.floor,"x":d.position.x,"y":d.position.y,
-                                                "enabled":d.enabled} for d in installation.devices]})
+                                                "enabled":d.enabled,"home_id":d.home_id,
+                                                "controller_role":d.controller_role} for d in installation.devices]})
                 else:
                     self._send(404,{"error":"Not found"})
             except (ValueError,KeyError,OSError) as exc:

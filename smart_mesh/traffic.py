@@ -3,6 +3,9 @@ from dataclasses import dataclass, field
 from heapq import heappush, heappop
 from math import ceil, isfinite
 from statistics import mean
+from dataclasses import replace
+from .network import device_height, radio_parameters, EU_RATES
+from .rf import predict, power_db
 from .network import Listening, find_route, cached_link, reverse_link, DeviceKind
 
 MAX_PACKETS=2000
@@ -35,6 +38,8 @@ class TrafficResult:
     channel_utilisation: dict
     events: tuple[dict, ...]
     recovery_ms: float | None
+    collisions: int = 0
+    delivery_ratio: float = 0.0
 
 
 def workload(installation, count=3, interval_ms=1000):
@@ -79,7 +84,7 @@ def simulate(installation, packets, outage_id=None, outage_ms=None):
         installation.get(p.target)
     state=installation.copy()
     queue=[]; seq=0
-    trace=[]; busy={}; air={}; routes={}; cache={}
+    trace=[]; busy={}; air={}; routes={}; cache={}; active=[]; intervals={}; rf_cache={}; collisions=0
     latency=[]; failed=0; retries=0; discoveries=0; contention=0.; recovery=None
     def push(t,kind,job=None):
         nonlocal seq
@@ -97,6 +102,15 @@ def simulate(installation, packets, outage_id=None, outage_ms=None):
         else:
             failed+=1
         record(t,"delivered" if ok else "failed",p)
+    def received(sender,receiver,rate):
+        key=(sender,receiver,rate)
+        if key not in rf_cache:
+            settings=state.radio
+            tx,_=radio_parameters(sender,settings)
+            a=(sender.position.x,sender.position.y,device_height(state.property,sender))
+            b=(receiver.position.x,receiver.position.y,device_height(state.property,receiver))
+            rf_cache[key]=predict(state.property,a,b,replace(settings,frequency_mhz=EU_RATES[rate],tx_dbm=tx)).rx_dbm
+        return rf_cache[key]
     def discover(p,blocked):
         return find_route(state,p.target,cache,source_id=p.source,excluded_edges=blocked)
     for p in packets:
@@ -168,10 +182,22 @@ def simulate(installation, packets, outage_id=None, outage_ms=None):
         ok=a.enabled and b.enabled and current.reachable
         # A shared carrier-sense domain for both Home IDs; conservative
         # serialization, not hidden-terminal/capture or exact CCA timing.
-        start=max(t,busy.get(channel,0.))
+        active[:]=[r for r in active if r["end"]>t]
+        if state.radio is None:
+            start=max(t,busy.get(channel,0.))
+        else:
+            # One radio cannot transmit while it is transmitting/receiving.
+            # Otherwise, only transmitters above the assumed CCA threshold
+            # defer this sender. Hidden transmitters may overlap.
+            heard=[r["end"] for r in active if a.id in (r["a"].id,r["b"].id)
+                   or (r["channel"]==channel and received(r["a"],a,r["rate"])>=-90)]
+            start=max([t,*heard])
         if start>t:
             contention+=start-t
             record(t,"channel busy",p,wait_ms=round(start-t,3),channel=channel)
+            push(start,"hop",job)
+            continue
+        reserved_start=start
         # Three unsuccessful un-beamed attempts before continuous beam.
         final_fl=not job["ack"] and hop==len(route.links)-1 and b.listening==Listening.FREQUENT
         if final_fl and not job["beamed"]:
@@ -188,13 +214,40 @@ def simulate(installation, packets, outage_id=None, outage_ms=None):
         duration=airtime(12 if job["ack"] else p.bytes+18+len(route.ids),rate)
         air[channel]=air.get(channel,0.)+duration
         end=start+duration
-        busy[channel]=end
+        busy[channel]=max(busy.get(channel,0.),end)
         record(start,"tx acknowledgement" if job["ack"] else "tx data",p,source=a.id,target=b.id,channel=channel,rate=rate)
         job.update(a=a.id,b=b.id,ok=ok,rate=rate)
+        intervals.setdefault(channel,[]).append((reserved_start,end))
+        if state.radio is not None:
+            overlaps=[r for r in active if r["channel"]==channel]
+            current={"a":a,"b":b,"rate":rate,"channel":channel,"end":end,"job":job}
+            for r in [current,*overlaps]:
+                others=[o for o in [current,*overlaps] if o is not r]
+                receiver=r["b"]
+                desired=received(r["a"],receiver,r["rate"])
+                power=10**(state.radio.noise_dbm/10)+sum(10**(v/10) for v in state.radio.interference_dbm)
+                half_duplex=False
+                for other in others:
+                    if other["a"].id==receiver.id:
+                        half_duplex=True
+                    else:
+                        power+=10**(received(other["a"],receiver,other["rate"])/10)
+                if (half_duplex or desired-power_db(power)<state.radio.required_sinr_db) and r["job"]["ok"]:
+                    r["job"]["ok"]=False
+                    collisions+=1
+                    record(t,"interference collision",r["job"]["p"],receiver=receiver.id)
+            active.append(current)
         push(end,"done",job)
     end=max([1.,*(e["ms"] for e in trace)])
     lat=sorted(latency)
+    def occupied(values):
+        total=0.;last=0.
+        for start,stop in sorted(values):
+            total+=max(0.,stop-max(last,start))
+            last=max(last,stop)
+        return total
     return TrafficResult(len(packets),len(lat),failed,retries,discoveries,round(contention,3),
                          mean(lat) if lat else None,lat[ceil(.95*len(lat))-1] if lat else None,
-                         {k:round(v/end,5) for k,v in sorted(air.items())},
-                         tuple(sorted(trace,key=lambda e:e["ms"])),recovery)
+                         {k:round(occupied(v)/end,5) for k,v in sorted(intervals.items())},
+                         tuple(sorted(trace,key=lambda e:e["ms"])),recovery,collisions,
+                         len(lat)/len(packets) if packets else 0.)

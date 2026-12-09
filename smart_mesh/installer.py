@@ -459,6 +459,8 @@ class InstallerWindow(PlanWindow):
             self.radio_mode.setCurrentIndex(1)
         self.installation.radio = None
         populate(self.installation, scenario)
+        self.homes.update(self.installation.home_ids)
+        self.refresh_homes()
         self.move_example_button.setVisible(scenario == GATE)
         self.select_device(self.installation.devices[-1].id)
         self.test_selected()

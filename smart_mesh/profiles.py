@@ -66,7 +66,7 @@ PROFILES = (
                    "https://manuals.fibaro.com/content/manuals/en/FGS-2x3/FGS-2x3-EN-T-v1.3.pdf", 1.1),
     ProductProfile("yd-01-con-eu", "Yale Keyless Connected YD-01-CON", "Door lock",
                    "Battery", "300 series (ZM3102)", None, None, "unknown",
-                   "0x0129/ykfcon.json",
+                   "0x0129/yale_smart_door_lock_z-wave_module.json",
                    "https://products.z-wavealliance.org/z-wave-product/yale-keyless-connected-yd-01-con/", 1.0),
     ProductProfile("spirit-eu", "Spirit Z-Wave Plus radiator thermostat", "Radiator thermostat",
                    "2 AA batteries", "500 series (ZM5202)", None, None, "unknown",

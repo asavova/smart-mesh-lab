@@ -62,7 +62,7 @@ The scene is rendered directly from the property model, not from a separate draw
 
 ## Virtual installation
 
-Choose a device from the left palette, then click the plan. Drag a device to move it; select it to rename, disable or remove it. Only one controller is allowed. All floors share one device list. Positions are metres in building coordinates. Open Plan replaces the current installation; installations are in-memory only in this version. Use Test Connection to display a route; clicking a route row jumps to that device's floor. The tested target remains active while other devices are edited.
+Choose a device from the left palette, then click the plan. Drag a device to move it; select it to rename, disable or remove it. Only one primary controller is allowed per Home ID. Secondary controllers may be placed. All floors share one device list. Positions are metres in building coordinates. Open Plan replaces the current installation; installations are in-memory only in this version. Use Test Connection to display a route; clicking a route row jumps to that device's floor. The tested target remains active while other devices are edited.
 
 Example networks: open Gate sensor — move the plug, test the unreachable gate sensor, drag the plug to (8.5, 7.5) or use Move plug to back door, then disable it. Open Three-storey — upstairs route to see a top-floor sensor connected via the landing repeater.
 
@@ -110,7 +110,7 @@ Drag any placed controller, plug, repeater or sensor on its floor, including the
 
 The network overview shows every enabled non-controller node, including repeaters. Click a status row to display its route. Optimise network searches up to 36 candidate positions across enabled controllers and mains forwarding nodes, or use Optimise selected placement for one device. The search maximises reachable enabled nodes first, worst bidirectional route margin second, mean margin third, and lower hop count last. It proposes one relocation on the current floor and does not change anything until approved. It never relocates sensors or adds equipment. Limited to 16 installed nodes for the search; this is a bounded heuristic, not a proof of global optimality. Candidate points are in the indoor bounding rectangle, with clearance from walls and other devices; room polygons, outlets, cable access and mounting constraints must be checked by the installer. Existing legacy example networks remain demonstration scenarios; physical RF is the default for new properties.
 
-Show all routed links draws the union of the active routes in blue; selected route is highlighted in green. Red/green node borders reflect estimated reachability. This is a route overlay, not an exhaustive neighbor graph. One classic Home ID/network per property is retained.
+Show all routed links draws the union of the active routes in blue; selected route is highlighted in green. Red/green node borders reflect estimated reachability. This is a route overlay, not an exhaustive neighbor graph. Multiple independent classic Home IDs are supported; route overlays respect membership.
 
 ## Classic protocol scope
 
@@ -121,3 +121,5 @@ Traffic workload is a deterministic discrete-event approximation. See docs/proto
 Both UIs now allow separate Home IDs and primary/secondary controller placement, capability editing (series, rates, listening, forwarding, beaming and security metadata), and traffic simulation with an optional selected-node outage. Browser and desktop show the active routes for all networks. Device positions and membership are independent; Home ID changes are simulated re-inclusion, not actual radio inclusion. Node IDs in browser API are allocated for each request in stable client-ID order; persistent inclusion state is not implemented.
 
 Additional curated classic products include Aeotec Z-Stick 10 Pro (800), FIBARO Dimmer 2 (500), FIBARO Switch 2, Yale Keyless Connected (300 FLiRS) and Spirit thermostat (500 FLiRS). Select a model, then verify/edit its assumed capabilities; exact generation data is not available for every catalog entry.
+
+The third example (Two independent Home IDs) demonstrates shared spectrum without cross-network relaying. Physical traffic uses RF-based carrier sensing and overlapping transmission SINR; legacy traffic serializes transmissions per channel. This is a simplified event model and not a certified MAC.
