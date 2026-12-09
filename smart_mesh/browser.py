@@ -13,6 +13,7 @@ from .importer import load_plan
 from .network import Installation, DeviceKind, find_route, DEFAULT_HOME
 from .optimizer import assess, optimise
 from .profiles import PROFILES
+from .traffic import simulate, workload
 from .rf import RadioSettings
 from .scenarios import EXAMPLES, SCENARIOS, populate
 
@@ -106,6 +107,23 @@ def optimisation_payload(model,payload):
             "trials":suggestion.trials,"reason":suggestion.reason}
 
 
+def traffic_payload(model,payload):
+    installation,ids=installation_from_payload(model,payload)
+    outage=payload.get("outage")
+    result=simulate(installation,workload(installation,int(payload.get("count",3)),
+                    int(payload.get("interval_ms",1000))),
+                    ids[int(outage)] if outage is not None else None,payload.get("outage_ms"))
+    output=asdict(result)
+    reverse={v:k for k,v in ids.items()}
+    for e in output["events"]:
+        for k in ("source","target","device"):
+            if k in e:
+                e[k]=reverse[e[k]]
+        if "route" in e:
+            e["route"]=[reverse[i] for i in e["route"]]
+    return output
+
+
 def make_handler(plans, directory, catalog):
     class Handler(BaseHTTPRequestHandler):
         def _send(self,status,body,mime="application/json"):
@@ -171,10 +189,10 @@ def make_handler(plans, directory, catalog):
                         path.unlink(missing_ok=True)
                     plans[key]=model
                     self._send(200,{"key":key,"plan":plan_payload(model)})
-                elif self.path in ("/api/route","/api/network","/api/optimise"):
+                elif self.path in ("/api/route","/api/network","/api/optimise","/api/traffic"):
                     payload=json.loads(self._body())
                     action={"/api/route":calculate,"/api/network":network_payload,
-                            "/api/optimise":optimisation_payload}[self.path]
+                            "/api/optimise":optimisation_payload,"/api/traffic":traffic_payload}[self.path]
                     self._send(200,action(plans[payload["key"]],payload))
                 else:
                     self._send(404,{"error":"Not found"})

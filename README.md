@@ -115,3 +115,5 @@ Show all routed links draws the union of the active routes in blue; selected rou
 ## Classic protocol scope
 
 See [protocol constraints and assumptions](docs/protocol.md). Minimum-equipment optimisation is deliberately deferred; see [design](docs/minimum-equipment.md). Existing relocation search remains available.
+
+Traffic workload is a deterministic discrete-event approximation. See docs/protocol.md for scope, especially contention and retry assumptions.
