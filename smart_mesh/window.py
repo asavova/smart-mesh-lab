@@ -54,7 +54,11 @@ class Inspector(QFrame):
     def set_floor(self, property_model, floor):
         self.summary.setText(f"{property_model.source.stem.replace('_', ' ').title()}\n"
                              f"Floor {floor.number} of {len(property_model.floors)}\n"
-                             f"{len(floor.walls)} wall segments")
+                             f"{len(floor.walls)} wall segments\n"
+                             f"Elevation: {floor.elevation:.2f} m\n"
+                             f"Clear height: {floor.clear_height:.2f} m\n"
+                             f"Slab above: {floor.slab_thickness * 1000:.0f} mm"
+                             + ("" if floor.dimensions_explicit else "\nLegacy dimension defaults"))
         self.clear_selection()
 
     def clear_selection(self):
@@ -64,6 +68,9 @@ class Inspector(QFrame):
         a, b = wall.segment.start, wall.segment.end
         self.details.setText(f"Wall {wall.id}\nMaterial: {wall.material.value}\n"
                              f"Length: {wall.length:.2f} m\n"
+                             f"Type: {wall.kind.value}\n"
+                             f"Thickness: {wall.thickness * 1000:.0f} mm\n"
+                             f"Height: {wall.height:.2f} m\n"
                              f"Start: ({a.x:.2f}, {a.y:.2f}) m\n"
                              f"End: ({b.x:.2f}, {b.y:.2f}) m")
 

@@ -7,7 +7,7 @@ import re
 import ezdxf
 
 from .geometry import (DisplayArc, DisplayEntity, DisplayKind, DisplayLine,
-                       DisplayText, Floor, Material, Point, Property, Segment, Wall)
+                       DisplayText, Floor, Material, Point, Property, Segment, Wall, WallType)
 
 
 class PlanImportError(ValueError):
@@ -16,6 +16,22 @@ class PlanImportError(ValueError):
 
 LAYER = re.compile(r"F([123])_(.+)")
 METRES = 6
+WALL_LAYER = re.compile(r"WALL_(BRICK|CONCRETE|DRYWALL|WOOD)_(EXTERIOR|STRUCTURAL|PARTITION)_W(\d+)_H(\d+)")
+LEVEL_LAYER = re.compile(r"LEVEL_Z(\d+)_H(\d+)_S(\d+)")
+LEGACY_WIDTHS = {Material.BRICK: .25, Material.CONCRETE: .20,
+                 Material.DRYWALL: .12, Material.WOOD: .15}
+
+
+def _wall_dimensions(role):
+    match = WALL_LAYER.fullmatch(role)
+    if match:
+        material, kind, width, height = match.groups()
+        return Material[material], WallType[kind], int(width) / 1000, int(height) / 1000, True
+    try:
+        material = Material[role.removeprefix("WALL_")]
+    except KeyError as exc:
+        raise PlanImportError(f"Invalid wall layer: {role}") from exc
+    return material, WallType.PARTITION, LEGACY_WIDTHS[material], 2.8, False
 
 
 @dataclass
@@ -23,10 +39,12 @@ class _FloorBuilder:
     walls: list[Wall] = field(default_factory=list)
     display: list[DisplayEntity] = field(default_factory=list)
     stairs: list[Point] = field(default_factory=list)
+    level: tuple[float, float, float] | None = None
+    wall_dimensions_explicit: bool = True
 
 
 def _point(vector) -> Point:
-    if abs(vector.z) > 1e-8:
+    if not isfinite(vector.z) or abs(vector.z) > 1e-8:
         raise PlanImportError("All supported entities must be in the XY plane")
     return Point(float(vector.x), float(vector.y))
 
@@ -55,7 +73,7 @@ def _display(entity, kind: DisplayKind) -> DisplayEntity:
             raise PlanImportError("Invalid door arc angle")
         return DisplayArc(kind, _point(entity.dxf.center),
                           _positive(entity.dxf.radius, "arc radius"), start, end)
-    if entity_type == "TEXT" and kind == DisplayKind.LABEL:
+    if entity_type == "TEXT" and kind in (DisplayKind.LABEL, DisplayKind.DIMENSION):
         return DisplayText(kind, _point(entity.dxf.insert), str(entity.dxf.text),
                            _positive(entity.dxf.height, "text height"))
     raise PlanImportError(f"{entity_type} not supported on {kind.value} layer")
@@ -63,12 +81,20 @@ def _display(entity, kind: DisplayKind) -> DisplayEntity:
 
 def _consume(entity, floor: int, role: str, builder: _FloorBuilder) -> None:
     entity_type = entity.dxftype()
+    if role.startswith("LEVEL_"):
+        match = LEVEL_LAYER.fullmatch(role)
+        if not match or entity_type != "POINT" or _point(entity.dxf.location) != Point(0, 0):
+            raise PlanImportError("Level metadata requires LEVEL_Z..._H..._S... POINT at origin")
+        if builder.level is not None:
+            raise PlanImportError("Duplicate floor level metadata")
+        z, h, slab = (int(value) / 1000 for value in match.groups())
+        if not (0 < h <= 10 and 0 < slab <= 2):
+            raise PlanImportError("Invalid floor height or slab thickness")
+        builder.level = z, h, slab
+        return
     if role.startswith("WALL_"):
-        material_name = role.removeprefix("WALL_")
-        try:
-            material = Material[material_name]
-        except KeyError as exc:
-            raise PlanImportError(f"Unknown wall material: {material_name}") from exc
+        material, kind, thickness, height, explicit = _wall_dimensions(role)
+        builder.wall_dimensions_explicit &= explicit
         if entity_type != "LINE":
             raise PlanImportError("Wall layers require LINE centrelines")
         segment = _segment(entity)
@@ -77,7 +103,7 @@ def _consume(entity, floor: int, role: str, builder: _FloorBuilder) -> None:
             if (prior == segment or
                     (prior.start == segment.end and prior.end == segment.start)):
                 raise PlanImportError("Duplicate wall centreline")
-        builder.walls.append(Wall(str(entity.dxf.handle), floor, material, segment))
+        builder.walls.append(Wall(str(entity.dxf.handle), floor, material, segment, thickness, height, kind))
         return
     if role == "STAIR":
         if entity_type != "POINT":
@@ -120,8 +146,20 @@ def load_plan(path: str | Path) -> Property:
         numbers = sorted(builders)
         if numbers != list(range(1, len(numbers) + 1)):
             raise PlanImportError("Floors must start at 1 and be contiguous")
-        floors = tuple(Floor(n, tuple(builders[n].walls), tuple(builders[n].display),
-                             tuple(builders[n].stairs)) for n in numbers)
+        floors = []
+        next_elevation = 0.0
+        for n in numbers:
+            builder = builders[n]
+            explicit = builder.level is not None and builder.wall_dimensions_explicit
+            z, h, slab = builder.level or (next_elevation, 2.8, .2)
+            if abs(z - next_elevation) > 1e-6:
+                raise PlanImportError(f"Floor {n} elevation must follow the preceding slab")
+            if any(w.height > h + 1e-6 for w in builder.walls):
+                raise PlanImportError(f"Floor {n} contains a wall taller than its clear height")
+            floors.append(Floor(n, tuple(builder.walls), tuple(builder.display),
+                                tuple(builder.stairs), z, h, slab, explicit))
+            next_elevation = z + h + slab
+        floors = tuple(floors)
         result = Property(source, floors)
         if len(floors) > 1 and not result.common_stairs:
             raise PlanImportError("Multi-storey plans need a shared staircase point")

@@ -39,6 +39,8 @@ def test_startup_click_wall_and_gap(window, app):
     app.processEvents()
     assert "Length: 12.00 m" in window.inspector.details.text()
     assert "Brick" in window.inspector.details.text()
+    assert "Thickness: 300 mm" in window.inspector.details.text()
+    assert "Height: 2.80 m" in window.inspector.details.text()
     QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton,
                      pos=view.mapFromScene(QPointF(8.5, -8)))
     assert not window.scene.selectedItems()

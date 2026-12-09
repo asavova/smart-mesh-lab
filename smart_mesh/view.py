@@ -2,8 +2,8 @@
 from math import ceil, cos, radians, sin
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPainterPathStroker, QPen
-from PySide6.QtWidgets import QGraphicsItem, QGraphicsLineItem, QGraphicsScene, QGraphicsView
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtWidgets import QGraphicsItem, QGraphicsPolygonItem, QGraphicsScene, QGraphicsView
 
 from .geometry import DisplayArc, DisplayKind, DisplayLine, DisplayText, Material, Point, Property, Wall
 
@@ -20,6 +20,8 @@ DISPLAY_COLORS = {
     DisplayKind.YARD: "#739773",
     DisplayKind.GATE: "#21734b",
     DisplayKind.STAIR_DRAW: "#7c83a1",
+    DisplayKind.DIMENSION: "#536575",
+    DisplayKind.WINDOW: "#4b8fa8",
 }
 
 
@@ -40,25 +42,16 @@ def make_pen(color: str, width: float, dashed: bool = False) -> QPen:
     return pen
 
 
-class WallItem(QGraphicsLineItem):
+class WallItem(QGraphicsPolygonItem):
     def __init__(self, wall: Wall):
-        a, b = scene_point(wall.segment.start), scene_point(wall.segment.end)
-        super().__init__(a.x(), a.y(), b.x(), b.y())
+        super().__init__(QPolygonF([scene_point(p) for p in wall.footprint]))
         self.wall = wall
-        self.setPen(make_pen(WALL_COLORS[wall.material], 0.13))
+        self.setBrush(QColor(WALL_COLORS[wall.material]))
+        self.setPen(make_pen("#303c48", .025))
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
         self.setZValue(3)
-        self.setToolTip(f"{wall.material.value} | {wall.length:.2f} m")
-
-    def shape(self):
-        path = QPainterPath(self.line().p1())
-        path.lineTo(self.line().p2())
-        stroker = QPainterPathStroker()
-        stroker.setWidth(0.28)
-        return stroker.createStroke(path)
-
-    def boundingRect(self):
-        return super().boundingRect().adjusted(-0.15, -0.15, 0.15, 0.15)
+        self.setToolTip(f"{wall.kind.value} | {wall.material.value} | "
+                        f"{wall.thickness * 1000:.0f} mm × {wall.height:.2f} m")
 
 
 class PlanScene(QGraphicsScene):
@@ -90,8 +83,11 @@ class PlanScene(QGraphicsScene):
         if isinstance(item, DisplayLine):
             a, b = scene_point(item.segment.start), scene_point(item.segment.end)
             width = .08 if item.kind == DisplayKind.GATE else .045
-            self.addLine(a.x(), a.y(), b.x(), b.y(),
-                         make_pen(color, width, item.kind == DisplayKind.YARD))
+            line = self.addLine(a.x(), a.y(), b.x(), b.y(),
+                                make_pen(color, width, item.kind == DisplayKind.YARD))
+            if item.kind == DisplayKind.WINDOW:
+                line.setZValue(4)
+                line.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
         elif isinstance(item, DisplayArc):
             sweep = (item.end_angle - item.start_angle) % 360 or 360
             count = max(8, ceil(sweep / 5))

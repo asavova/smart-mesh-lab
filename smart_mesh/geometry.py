@@ -51,10 +51,47 @@ class Wall:
     floor: int
     material: Material
     segment: Segment
+    thickness: float
+    height: float
+    kind: "WallType"
+
+    def __post_init__(self):
+        if not (isfinite(self.thickness) and 0 < self.thickness <= 2):
+            raise ValueError("Invalid wall thickness")
+        if not (isfinite(self.height) and 0 < self.height <= 10):
+            raise ValueError("Invalid wall height")
+        if self.segment.length <= 1e-8:
+            raise ValueError("Wall must have positive length")
 
     @property
     def length(self) -> float:
         return self.segment.length
+
+    def local(self, point: Point) -> tuple[float, float]:
+        a, b = self.segment.start, self.segment.end
+        dx, dy = (b.x - a.x) / self.length, (b.y - a.y) / self.length
+        x, y = point.x - a.x, point.y - a.y
+        return x * dx + y * dy, -x * dy + y * dx
+
+    @property
+    def footprint(self) -> tuple[Point, Point, Point, Point]:
+        a, b = self.segment.start, self.segment.end
+        half = self.thickness / 2
+        nx = -(b.y - a.y) / self.length * half
+        ny = (b.x - a.x) / self.length * half
+        return (Point(a.x + nx, a.y + ny), Point(b.x + nx, b.y + ny),
+                Point(b.x - nx, b.y - ny), Point(a.x - nx, a.y - ny))
+
+    def contains(self, point: Point, tolerance: float = 1e-6) -> bool:
+        along, across = self.local(point)
+        return (-tolerance <= along <= self.length + tolerance
+                and abs(across) <= self.thickness / 2 + tolerance)
+
+
+class WallType(str, Enum):
+    EXTERIOR = "Exterior"
+    STRUCTURAL = "Structural"
+    PARTITION = "Partition"
 
 
 class DisplayKind(str, Enum):
@@ -64,6 +101,8 @@ class DisplayKind(str, Enum):
     YARD = "YARD"
     GATE = "GATE"
     STAIR_DRAW = "STAIR_DRAW"
+    DIMENSION = "DIMENSION"
+    WINDOW = "WINDOW"
 
 
 @dataclass(frozen=True)
@@ -121,15 +160,27 @@ class Floor:
     walls: tuple[Wall, ...]
     display: tuple[DisplayEntity, ...]
     stairs: tuple[Point, ...]
+    elevation: float
+    clear_height: float
+    slab_thickness: float
+    dimensions_explicit: bool
+
+    @property
+    def ceiling_elevation(self) -> float:
+        return self.elevation + self.clear_height
+
+    @property
+    def slab_top(self) -> float:
+        return self.ceiling_elevation + self.slab_thickness
 
     def wall_at(self, point: Point, tolerance: float = 1e-6) -> Wall | None:
-        candidates = [w for w in self.walls if w.segment.distance_to(point) <= tolerance]
-        return min(candidates, key=lambda w: w.segment.distance_to(point), default=None)
+        candidates = [w for w in self.walls if w.contains(point, tolerance)]
+        return min(candidates, key=lambda w: (w.segment.distance_to(point), w.id), default=None)
 
     def extent_points(self) -> list[Point]:
         points = list(self.stairs)
         for wall in self.walls:
-            points.extend((wall.segment.start, wall.segment.end))
+            points.extend(wall.footprint)
         for item in self.display:
             if isinstance(item, DisplayLine):
                 points.extend((item.segment.start, item.segment.end))
@@ -138,7 +189,7 @@ class Floor:
                 points.extend((Point(c.x - r, c.y - r), Point(c.x + r, c.y + r)))
             elif isinstance(item, DisplayText):
                 p = item.position
-                points.extend((p, Point(p.x + item.height * len(item.text), p.y + item.height)))
+                points.extend((p, Point(p.x + item.height * len(item.text) * .75, p.y + item.height)))
         return points
 
 

@@ -25,10 +25,12 @@ One ASCII DXF (R2000) is one property. Modelspace coordinates use metres ($INSUN
 
 | Layer | Entities | Purpose |
 | --- | --- | --- |
-| F1_WALL_BRICK | LINE | Brick wall centreline |
-| F1_WALL_CONCRETE | LINE | Concrete wall centreline |
-| F1_WALL_DRYWALL | LINE | Drywall centreline |
-| F1_WALL_WOOD | LINE | Wooden wall centreline |
+| F1_WALL_BRICK_EXTERIOR_W300_H2800 | LINE | Brick exterior wall, 300 mm thick and 2800 mm tall |
+| F1_WALL_CONCRETE_STRUCTURAL_W200_H2800 | LINE | Concrete structural wall |
+| F1_WALL_DRYWALL_PARTITION_W125_H2800 | LINE | Drywall partition |
+| F1_LEVEL_Z0_H2800_S200 | POINT at (0,0) | Elevation, clear height, slab above in mm |
+| F1_DIMENSION | LINE, TEXT | Display-only dimensions and scale |
+| F1_WINDOW | LINE | Display-only window symbols |
 | F1_DOOR | LINE, ARC | Display-only door leaf and swing |
 | F1_LABEL | TEXT | Display-only room labels |
 | F1_FURNITURE | LINE | Display-only furniture |
@@ -37,9 +39,9 @@ One ASCII DXF (R2000) is one property. Modelspace coordinates use metres ($INSUN
 | F1_STAIR | POINT | Shared staircase reference coordinate |
 | F1_STAIR_DRAW | LINE | Display-only staircase lines |
 
-Use F2_ or F3_ for upper floors except yard/gate (Floor 1 only). Each physical wall is represented by a single centreline, split into segments at open doorways. Do not draw the wall edges as additional walls. Only wall layers form wall geometry; door swings, furniture, labels, yard and gate do not. Stair points are geometry references, not walls. Multi-storey plans require at least one exactly aligned stair point on all floors. Layer 0 is ignored. Other unsupported layers or entity types are rejected; arbitrary CAD drawings, block inserts, polylines, rotated text and non-XY geometry are outside the supported convention.
+Use F2_ or F3_ for upper floors except yard/gate (Floor 1 only). Wall layers encode material, type (EXTERIOR, STRUCTURAL or PARTITION), thickness W and height H in millimetres. Level metadata gives Z elevation, H clear height and S slab thickness above. Legacy material-only layers remain readable with assumed widths and 2.8 m height, marked in the inspector. Each physical wall is represented by a single centreline, split into segments at open doorways. Do not draw the wall edges as additional walls. Walls use metre-scale solid footprints. Window symbols are illustrative only; the physical wall behind them stays continuous. Only wall layers form wall geometry; door swings, furniture, labels, yard and gate do not. Stair points are geometry references, not walls. Multi-storey plans require at least one exactly aligned stair point on all floors. Layer 0 is ignored. Other unsupported layers or entity types are rejected; arbitrary CAD drawings, block inserts, polylines, rotated text and non-XY geometry are outside the supported convention.
 
-The original sample plans are `examples/single_storey.dxf` (12 × 8 m house with a back door, yard and gate) and `examples/three_storey.dxf` (three aligned floors and a yard). In the single-storey plan, the south brick wall is 12 m long and the rear opening spans X=8–9 at Y=8. The shared staircase point in the three-storey example is (8, 5) metres.
+The original illustrative residential plans are `examples/single_storey.dxf` (12 × 8 m house with a back door, yard and gate) and `examples/three_storey.dxf` (three aligned floors and a yard). In the single-storey plan, the south brick wall is 12 m long and the rear opening spans X=8–9 at Y=8. The shared staircase point in the three-storey example is (8, 5) metres. The three-storey property is 14 × 10 m with different layouts per floor, elevations 0, 3 and 6 m, clear height 2.8 m and assumed 200 mm slabs. These are sample design dimensions, not surveyed or certified construction drawings.
 
 ## Tests
 
