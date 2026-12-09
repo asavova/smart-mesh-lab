@@ -9,8 +9,10 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsEllipseIte
 from .geometry import Point
 from .rf import RadioSettings
 from .catalog import load_catalog
-from PySide6.QtWidgets import QFileDialog, QDoubleSpinBox
-from .network import DeviceKind, Installation, find_route
+from PySide6.QtWidgets import QFileDialog, QDoubleSpinBox, QMessageBox, QApplication
+from .profiles import PROFILES, BY_KEY
+from .optimizer import assess, optimise
+from .network import DeviceKind, Installation, find_route, device_height, radio_parameters
 from .scenarios import EXAMPLES, GATE, GATE_PLUG_POSITION, SCENARIOS, populate
 from .view import make_pen, plan_point, scene_point, WallItem
 from .window import MainWindow as PlanWindow, DEFAULT_PLAN
@@ -32,7 +34,8 @@ class DeviceItem(QGraphicsEllipseItem):
         self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsMovable |
                       QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
         self.setZValue(10)
-        self.setToolTip(f"{device.name} — {device.kind.value}")
+        model = BY_KEY.get(device.model_id)
+        self.setToolTip(f"{device.name} — {model.name if model else device.kind.value}\nDrag to relocate")
         symbol = QGraphicsSimpleTextItem(DEVICE_SYMBOLS[device.kind], self)
         font = QFont("Sans Serif", 12)
         font.setBold(True)
@@ -70,6 +73,7 @@ class InstallerWindow(PlanWindow):
         self._syncing = False
         self._ready = False
         self.catalog = load_catalog()
+        self.health = None
         super().__init__(None)
         self.resize(1350, 830)
         self._build_palette()
@@ -92,7 +96,7 @@ class InstallerWindow(PlanWindow):
             layout.addWidget(button)
             if kind == DeviceKind.CONTROLLER:
                 self.controller_button = button
-        self.placement_hint = QLabel("Choose a device, then click the plan.")
+        self.placement_hint = QLabel("Choose a device, then click the plan. Drag any installed device to move it.")
         self.placement_hint.setWordWrap(True)
         layout.addWidget(self.placement_hint)
         cancel = QPushButton("Cancel placement")
@@ -125,6 +129,20 @@ class InstallerWindow(PlanWindow):
         self.move_example_button.setVisible(False)
         layout.addWidget(self.move_example_button)
         layout.addSpacing(8)
+        layout.addWidget(QLabel("CLASSIC MESH CONNECTIVITY"))
+        self.health_label = QLabel("No controller")
+        self.health_label.setWordWrap(True)
+        layout.addWidget(self.health_label)
+        self.optimise_button = QPushButton("Optimise network")
+        self.optimise_button.clicked.connect(lambda: self.optimise_layout(False))
+        layout.addWidget(self.optimise_button)
+        self.optimise_selected_button = QPushButton("Optimise selected placement")
+        self.optimise_selected_button.clicked.connect(lambda: self.optimise_layout(True))
+        layout.addWidget(self.optimise_selected_button)
+        self.health_list = QListWidget()
+        self.health_list.setMaximumHeight(155)
+        self.health_list.itemClicked.connect(self._health_clicked)
+        layout.addWidget(self.health_list)
         layout.addWidget(QLabel("ALL DEVICES"))
         self.device_list = QListWidget()
         self.device_list.itemClicked.connect(self._device_list_clicked)
@@ -144,6 +162,17 @@ class InstallerWindow(PlanWindow):
         self.product_choice = QComboBox()
         self.product_choice.currentIndexChanged.connect(self.assign_product)
         form.addWidget(self.product_choice)
+        self.model_details = QLabel()
+        self.model_details.setWordWrap(True)
+        form.addWidget(self.model_details)
+        self.height_box = QDoubleSpinBox()
+        self.height_box.setRange(0,10)
+        self.height_box.setDecimals(2)
+        self.height_box.setSingleStep(.1)
+        self.height_box.setSpecialValueText("Default height")
+        self.height_box.setSuffix(" m")
+        self.height_box.editingFinished.connect(self.update_height)
+        form.addWidget(self.height_box)
         import_catalog = QPushButton("Import Z-Wave JS catalog")
         import_catalog.clicked.connect(self.import_catalog)
         form.addWidget(import_catalog)
@@ -215,7 +244,7 @@ class InstallerWindow(PlanWindow):
         self._placing_kind = None
         self.view.placing = False
         self.view.viewport().unsetCursor()
-        self.placement_hint.setText("Choose a device, then click the plan.")
+        self.placement_hint.setText("Choose a device, then click the plan. Drag any installed device to move it.")
 
     def place_at(self, x, y):
         if self._placing_kind is None:
@@ -331,8 +360,52 @@ class InstallerWindow(PlanWindow):
     def assign_product(self, index):
         if self.selected_id is None or self._syncing or index < 0:
             return
-        self.installation.set_catalog(self.selected_id, self.product_choice.itemData(index))
+        value = self.product_choice.itemData(index)
+        if value and value.startswith("model:"):
+            self.installation.set_model(self.selected_id,value[6:])
+        else:
+            self.installation.set_catalog(self.selected_id,value[8:] if value else None)
         self.refresh()
+
+    def update_height(self):
+        if self.selected_id is None or self._syncing:
+            return
+        d = self.installation.get(self.selected_id)
+        self.installation.set_radio_overrides(d.id,self.height_box.value() or None,
+                                              d.tx_override,d.sensitivity_override)
+        self.refresh()
+
+    def _health_clicked(self,item):
+        self.select_device(item.data(Qt.ItemDataRole.UserRole))
+        self.test_selected()
+
+    def optimise_layout(self, selected_only):
+        if self.installation is None:
+            return
+        if selected_only and self.selected_id is None:
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            result = optimise(self.installation,self.selected_id if selected_only else None)
+        except ValueError as exc:
+            self.statusBar().showMessage(str(exc),6000)
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        if result.device_id is None:
+            QMessageBox.information(self,"Optimise network",f"{result.reason}. Tested {result.trials} placements.")
+            return
+        d = self.installation.get(result.device_id)
+        def fmt(h):
+            return f"{h.reachable}/{h.active} reachable; weakest margin {h.weakest:.1f} dB" if h.weakest is not None else f"{h.reachable}/{h.active} reachable"
+        message = (f"Move {d.name} on Floor {d.floor} from ({result.old.x:.2f}, {result.old.y:.2f}) "
+                   f"to ({result.new.x:.2f}, {result.new.y:.2f}) m?\n\n"
+                   f"Before: {fmt(result.before)}\nAfter: {fmt(result.after)}\n"
+                   f"Tested {result.trials} placements. Confirm power and mounting feasibility.")
+        if QMessageBox.question(self,"Apply suggested relocation?",message) == QMessageBox.StandardButton.Yes:
+            self.installation.move(d.id,result.new)
+            self.select_device(d.id)
+            self.statusBar().showMessage("Suggested placement applied",4000)
 
     def _update_device_inspector(self):
         device = (self.installation.get(self.selected_id)
@@ -342,13 +415,36 @@ class InstallerWindow(PlanWindow):
         with QSignalBlocker(self.device_name), QSignalBlocker(self.enabled_box):
             self.device_name.setText(device.name if device else "")
             self.enabled_box.setChecked(device.enabled if device else False)
-        with QSignalBlocker(self.product_choice):
+        with QSignalBlocker(self.product_choice), QSignalBlocker(self.height_box):
             self.product_choice.clear()
             self.product_choice.addItem("Generic RF profile", None)
-            for product in self.catalog:
-                self.product_choice.addItem(product.display_name, product.key)
-            self.product_choice.setCurrentIndex(max(0,self.product_choice.findData(device.catalog_id if device else None)))
+            if device:
+                known = {p.catalog_key for p in PROFILES if p.kind==device.kind.value}
+                for p in PROFILES:
+                    if p.kind==device.kind.value:
+                        self.product_choice.addItem(p.name,"model:"+p.key)
+                for product in self.catalog:
+                    if product.key not in known:
+                        self.product_choice.addItem(product.display_name+" (identity only)","catalog:"+product.key)
+                choice = "model:"+device.model_id if device.model_id else (
+                    "catalog:"+device.catalog_id if device.catalog_id else None)
+                self.product_choice.setCurrentIndex(max(0,self.product_choice.findData(choice)))
+                self.height_box.setMaximum(self.property_model.floor(device.floor).clear_height)
+                self.height_box.setValue(device.mount_height or 0)
             self.product_choice.setEnabled(device is not None)
+            self.height_box.setEnabled(device is not None)
+        self.model_details.setText("")
+        if device:
+            profile = BY_KEY.get(device.model_id)
+            product = next((p for p in self.catalog if p.key==device.catalog_id),None)
+            details = profile.description() if profile else "Generic RF assumptions; not measured."
+            if product:
+                details += f"\nManufacturer ID: {product.manufacturer_id}; FW {product.firmware_min}–{product.firmware_max}"
+            settings = self.installation.radio or RadioSettings()
+            tx,rx = radio_parameters(device,settings)
+            details += f"\nRF inputs: TX {tx:+g} / RX {rx:g} dBm; mount {device_height(self.property_model,device)-self.property_model.floor(device.floor).elevation:.2f} m"
+            self.model_details.setText(details)
+        self.optimise_selected_button.setEnabled(bool(device and device.enabled and (device.kind==DeviceKind.CONTROLLER or device.kind.forwards)))
         if device:
             self.device_details.setText(f"{device.kind.value} | Floor {device.floor}\n"
                                         f"X {device.position.x:.2f} m · Y {device.position.y:.2f} m")
@@ -393,18 +489,36 @@ class InstallerWindow(PlanWindow):
             self.controller_button.setEnabled(self.installation.controller is None)
             self._sync_device_list_selection()
             self._update_device_inspector()
-            self._update_route()
+            cache = {}
+            self._update_health(cache)
+            self._update_route(cache)
         finally:
             self._syncing = False
 
-    def _update_route(self):
+    def _update_health(self,cache):
+        self.health = assess(self.installation,cache)
+        self.health_list.clear()
+        weakest = self.health.weakest
+        detail = f" · weakest {weakest:.1f} dB" if weakest is not None else ""
+        self.health_label.setText(f"{self.health.reachable}/{self.health.active} enabled nodes reachable{detail}")
+        self.optimise_button.setEnabled(bool(self.installation.controller and self.installation.controller.enabled and self.health.active))
+        for row in self.health.rows:
+            d = self.installation.get(row.device_id)
+            status = "Off" if not row.enabled else ("Reachable" if row.route.reachable else "Unreachable")
+            margin = f" · {row.margin:.1f} dB" if row.margin is not None else ""
+            item = QListWidgetItem(f"{d.name} · F{d.floor}\n{status}{margin}")
+            item.setData(Qt.ItemDataRole.UserRole,d.id)
+            item.setForeground(QColor("#167750" if row.route.reachable else "#a14545" if row.enabled else "#77818b"))
+            self.health_list.addItem(item)
+
+    def _update_route(self, cache=None):
         self.route_list.clear()
         self.route = None
         if self.tested_id is None:
             self.route_status.setText("Estimated connectivity — select a device to test.")
             return
         target = self.installation.get(self.tested_id)
-        self.route = find_route(self.installation, target.id)
+        self.route = find_route(self.installation, target.id, cache)
         if not self.route.reachable:
             self.route_status.setText(f"Estimated: {target.name} — unreachable\n{self.route.reason}")
             return

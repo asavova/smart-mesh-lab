@@ -94,3 +94,29 @@ def test_open_plan_after_selected_device(window):
     assert not window._device_items
     assert not window._route_items
     assert window.tested_id is None
+
+
+def test_controller_drag_and_live_health(window):
+    window.open_example(GATE)
+    c,p,s=window.installation.devices
+    view=window.view
+    start=view.mapFromScene(QPointF(c.position.x,-c.position.y))
+    end=view.mapFromScene(QPointF(3.0,-3.0))
+    QTest.mousePress(view.viewport(),Qt.MouseButton.LeftButton,pos=start)
+    QTest.mouseMove(view.viewport(),end,delay=20)
+    QTest.mouseRelease(view.viewport(),Qt.MouseButton.LeftButton,pos=end)
+    QApplication.processEvents()
+    assert window.installation.get(c.id).position.distance_to(Point(3,3))<.15
+    assert window.health.active==2
+    assert window.health_list.count()==2
+
+
+def test_model_profile_selection(window):
+    window.open_example(GATE)
+    sensor=window.installation.devices[-1]
+    window.select_device(sensor.id)
+    index=window.product_choice.findData("model:fgdw-002-eu")
+    assert index>=0
+    window.product_choice.setCurrentIndex(index)
+    assert window.installation.get(sensor.id).model_id=="fgdw-002-eu"
+    assert "+2" in window.model_details.text()

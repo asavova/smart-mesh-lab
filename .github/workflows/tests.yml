@@ -31,6 +31,10 @@ jobs:
           curl -fsS http://127.0.0.1:8765/ > /dev/null
           curl -fsS http://127.0.0.1:8765/app.js > /dev/null
           curl -fsS http://127.0.0.1:8765/api/catalog > /dev/null
+      - name: Browser interaction tests
+        run: |
+          npx --prefix web playwright install --with-deps chromium
+          npm --prefix web test
       - name: Launch application
         shell: bash
         run: |
