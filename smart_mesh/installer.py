@@ -1,4 +1,6 @@
 """Installer workflow layered on the shared property viewer."""
+from dataclasses import replace
+from pathlib import Path
 from PySide6.QtCore import QPointF, Qt, QSignalBlocker, QTimer
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsEllipseItem,
@@ -14,6 +16,7 @@ from .profiles import PROFILES, BY_KEY
 from .optimizer import assess, optimise
 from .network import DeviceKind, Installation, find_route, device_height, radio_parameters, DEFAULT_HOME, Listening
 from .traffic import simulate, workload
+from .project import Project, ProjectView, load_project, save_project
 from PySide6.QtWidgets import QDialog, QFormLayout, QDialogButtonBox, QInputDialog, QPlainTextEdit, QScrollArea
 from .scenarios import EXAMPLES, GATE, GATE_PLUG_POSITION, SCENARIOS, populate
 from .view import make_pen, plan_point, scene_point, WallItem
@@ -80,7 +83,21 @@ class InstallerWindow(PlanWindow):
         self.active_home = DEFAULT_HOME
         self.homes = {DEFAULT_HOME}
         self.placement_role = 'primary'
+        self._radio_base = RadioSettings()
+        self._radio_display = -150.
+        self.project_path = None
+        self.traffic_cycles=5
+        self.traffic_interval=1000
+        self.traffic_outage=False
         super().__init__(None)
+        self.open_project_button = QPushButton("Open Project")
+        self.open_project_button.setObjectName("openProject")
+        self.open_project_button.clicked.connect(self.open_project_dialog)
+        self.save_project_button = QPushButton("Save Project")
+        self.save_project_button.setObjectName("saveProject")
+        self.save_project_button.clicked.connect(self.save_project_dialog)
+        self.toolbar.insertWidget(1,self.open_project_button)
+        self.toolbar.insertWidget(2,self.save_project_button)
         self.resize(1350, 830)
         self._build_palette()
         self._build_device_inspector()
@@ -237,6 +254,82 @@ class InstallerWindow(PlanWindow):
         layout.insertWidget(layout.count() - 2, panel)
         self._update_device_inspector()
 
+    def project_state(self):
+        if self.installation is None:
+            raise ValueError("Open a property first")
+        return Project(self.installation,ProjectView(tuple(sorted(self.homes)),self.active_home,
+                        self.current_floor,self.selected_id,self.tested_id,self.placement_role,
+                        self.show_mesh.isChecked(),self.traffic_cycles,self.traffic_interval,self.traffic_outage))
+
+    def save_project_file(self,path):
+        save_project(path,self.project_state())
+        self.project_path=Path(path)
+        self.setWindowTitle(f"Smart Mesh Lab — {self.project_path.name}")
+        self.statusBar().showMessage(f"Saved {self.project_path.name}",5000)
+
+    def save_project_dialog(self):
+        if self.installation is None:
+            return
+        start=str(self.project_path or Path(self.property_model.source.stem+".mesh.json"))
+        path,_=QFileDialog.getSaveFileName(self,"Save installation project",start,"Smart Mesh projects (*.mesh.json)")
+        if not path:
+            return
+        if not path.lower().endswith(".mesh.json"):
+            path+=".mesh.json"
+        # QFileDialog confirms an existing exact filename; check an appended suffix too.
+        if Path(path).exists() and Path(path)!=self.project_path:
+            if QMessageBox.question(self,"Replace project?",f"Replace {Path(path).name}?")!=QMessageBox.StandardButton.Yes:
+                return
+        try:
+            self.save_project_file(path)
+        except (ValueError,OSError) as exc:
+            QMessageBox.warning(self,"Cannot save project",str(exc))
+
+    def open_project_dialog(self):
+        path,_=QFileDialog.getOpenFileName(self,"Open installation project",str(self.project_path.parent if self.project_path else Path.home()),
+                                          "Smart Mesh projects (*.mesh.json);;JSON files (*.json)")
+        if not path:
+            return
+        try:
+            self.open_project_file(path)
+        except (ValueError,OSError) as exc:
+            QMessageBox.warning(self,"Cannot open project",str(exc))
+
+    def open_project_file(self,path):
+        project=load_project(path)  # Validate completely before replacing current layout.
+        i,v=project.installation,project.view
+        self._syncing=True
+        try:
+            super().set_property(i.property)
+            self._device_items.clear();self._route_items.clear();self._mesh_items.clear()
+            self.installation=i
+            self.homes=set(v.homes);self.active_home=v.active_home
+            self.placement_role=v.role
+            self.refresh_homes()
+            with QSignalBlocker(self.role_choice):
+                self.role_choice.setCurrentIndex(1 if v.role=="secondary" else 0)
+            self._radio_base=i.radio or RadioSettings()
+            with QSignalBlocker(self.radio_mode),QSignalBlocker(self.interference):
+                self.radio_mode.setCurrentIndex(0 if i.radio else 1)
+                self.interference.setValue(self._radio_base.interference_dbm[0] if self._radio_base.interference_dbm else -150.)
+                self._radio_display=self.interference.value()
+            with QSignalBlocker(self.show_mesh):
+                self.show_mesh.setChecked(v.show_mesh)
+            self.traffic_cycles=v.cycles;self.traffic_interval=v.interval_ms;self.traffic_outage=v.outage
+            self.selected_id=v.selected;self.tested_id=v.target;self.route=None
+            self.cancel_placement()
+            self.move_example_button.setVisible(False)
+            index=next(j for j in range(self.tabs.count()) if self.tabs.tabData(j)==v.floor)
+            with QSignalBlocker(self.tabs):
+                self.tabs.setCurrentIndex(index)
+            super().switch_floor(index)
+        finally:
+            self._syncing=False
+        self.project_path=Path(path)
+        self.setWindowTitle(f"Smart Mesh Lab — {self.project_path.name}")
+        self.statusBar().showMessage(f"Opened {self.project_path.name}",5000)
+        self.refresh()
+
     def open_plan(self, path):
         # Base importer succeeds before replacing the installation.
         self._syncing = True
@@ -248,6 +341,12 @@ class InstallerWindow(PlanWindow):
         self._route_items.clear()
         self._mesh_items.clear()
         self.installation = Installation(self.property_model)
+        self.project_path=None
+        self._radio_base=RadioSettings()
+        with QSignalBlocker(self.interference):
+            self.interference.setValue(-150)
+        self._radio_display=self.interference.value()
+        self.traffic_cycles=5;self.traffic_interval=1000;self.traffic_outage=False
         self.homes = {DEFAULT_HOME}
         self.active_home = DEFAULT_HOME
         self.refresh_homes()
@@ -349,7 +448,8 @@ class InstallerWindow(PlanWindow):
         if self.selected_id is not None and QMessageBox.question(self,"Outage scenario","Disable selected device at 1000 ms during this simulation?")==QMessageBox.StandardButton.Yes:
             outage=self.selected_id
         try:
-            result=simulate(self.installation,workload(self.installation,5,1000),outage,1000 if outage else None)
+            self.traffic_outage=outage is not None
+            result=simulate(self.installation,workload(self.installation,self.traffic_cycles,self.traffic_interval),outage,1000 if outage else None)
         except ValueError as exc:
             QMessageBox.warning(self,"Traffic",str(exc));return
         dialog=QDialog(self)
@@ -472,12 +572,16 @@ class InstallerWindow(PlanWindow):
 
     def radio_settings(self):
         value = self.interference.value()
-        return RadioSettings(interference_dbm=() if value <= -150 else (value,))
+        if value!=self._radio_display:
+            self._radio_base=replace(self._radio_base,interference_dbm=() if value<=-150 else (value,))
+            self._radio_display=value
+        return self._radio_base
 
     def change_radio(self, *_):
         if self.installation is None:
             return
-        self.installation.radio = self.radio_settings() if self.radio_mode.currentIndex() == 0 else None
+        settings=self.radio_settings()
+        self.installation.radio = settings if self.radio_mode.currentIndex() == 0 else None
         self.refresh()
 
     def import_catalog(self):
@@ -618,7 +722,8 @@ class InstallerWindow(PlanWindow):
                 item.setData(Qt.ItemDataRole.UserRole, device.id)
                 self.device_list.addItem(item)
                 if device.floor == self.current_floor:
-                    graphic = DeviceItem(device, self.move_device)
+                    owner=self.installation
+                    graphic = DeviceItem(device, lambda did,p,owner=owner: self.move_device(did,p) if self.installation is owner else None)
                     self.scene.addItem(graphic)
                     self._device_items[device.id] = graphic
                     if device.id == self.selected_id:

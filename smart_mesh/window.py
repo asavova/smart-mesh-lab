@@ -88,6 +88,7 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(12, 12, 12, 10)
         outer.setSpacing(10)
         toolbar = QHBoxLayout()
+        self.toolbar = toolbar
         self.open_button = QPushButton("Open Plan")
         self.open_button.setObjectName("openPlan")
         self.open_button.clicked.connect(self.open_dialog)

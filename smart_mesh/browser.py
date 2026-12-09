@@ -1,11 +1,12 @@
 """Local-only HTTP API for the Canvas installer. No cloud services."""
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
+from urllib.parse import unquote
 
 from .catalog import load_catalog
 from .geometry import Point, DisplayArc, DisplayLine
@@ -149,6 +150,9 @@ def make_handler(plans, directory, catalog):
                     path.write_bytes(self._body())
                     try:
                         model=load_plan(path)
+                        name=unquote(self.headers.get('X-Plan-Name',''))
+                        if name and len(name)<=255 and '/' not in name and '\\\\' not in name and not any(ord(c)<32 for c in name):
+                            model=replace(model,source=Path(name))
                     finally:
                         path.unlink(missing_ok=True)
                     plans[key]=model
