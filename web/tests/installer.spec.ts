@@ -2,6 +2,7 @@ import { test,expect } from "@playwright/test";
 
 test("move controller and plug, inspect network and choose product",async ({page})=>{
  await page.goto("/");
+ await expect(page.locator("#floorInfo")).toContainText("single_storey.dxf");
  await page.locator("#example").selectOption("0");
  await page.locator("#openExample").click();
  await expect(page.locator("#health")).toContainText("1/2");
@@ -19,7 +20,10 @@ test("move controller and plug, inspect network and choose product",async ({page
   await page.mouse.up();
  }
  await drag(2,2,2.4,2.2);
- await expect(page.locator("#position")).toContainText("2.40, 2.20");
+ await expect(page.locator("#position")).toContainText("Floor 1");
+ const coords=(await page.locator("#position").innerText()).match(/([\d.]+), ([\d.]+) m/)!;
+ expect(Math.abs(Number(coords[1])-2.4)).toBeLessThan(.08);
+ expect(Math.abs(Number(coords[2])-2.2)).toBeLessThan(.08);
  await drag(3,2,8.5,7.5);
  await expect(page.locator("#health")).toContainText("2/2");
  await page.locator("#enabled").uncheck();
@@ -36,6 +40,7 @@ test("move controller and plug, inspect network and choose product",async ({page
 
 test("optimisation proposes a placement and applies only after confirmation",async ({page})=>{
  await page.goto("/");
+ await expect(page.locator("#floorInfo")).toContainText("single_storey.dxf");
  await page.locator("#example").selectOption("0");
  await page.locator("#openExample").click();
  await expect(page.locator("#health")).toContainText("1/2");

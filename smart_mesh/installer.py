@@ -70,6 +70,7 @@ class InstallerWindow(PlanWindow):
         self._placing_kind = None
         self._device_items = {}
         self._route_items = []
+        self._mesh_items = []
         self._syncing = False
         self._ready = False
         self.catalog = load_catalog()
@@ -133,6 +134,10 @@ class InstallerWindow(PlanWindow):
         self.health_label = QLabel("No controller")
         self.health_label.setWordWrap(True)
         layout.addWidget(self.health_label)
+        self.show_mesh = QCheckBox("Show all routed links")
+        self.show_mesh.setChecked(True)
+        self.show_mesh.toggled.connect(lambda _: self.refresh())
+        layout.addWidget(self.show_mesh)
         self.optimise_button = QPushButton("Optimise network")
         self.optimise_button.clicked.connect(lambda: self.optimise_layout(False))
         layout.addWidget(self.optimise_button)
@@ -208,6 +213,7 @@ class InstallerWindow(PlanWindow):
             self._syncing = False
         self._device_items.clear()
         self._route_items.clear()
+        self._mesh_items.clear()
         self.installation = Installation(self.property_model)
         with QSignalBlocker(self.radio_mode):
             self.radio_mode.setCurrentIndex(0)
@@ -228,6 +234,7 @@ class InstallerWindow(PlanWindow):
         if index >= 0 and self._ready and self.installation is not None and not was_syncing:
             self._device_items.clear()
             self._route_items.clear()
+            self._mesh_items.clear()
             self.refresh()
 
     def begin_placement(self, kind):
@@ -419,7 +426,7 @@ class InstallerWindow(PlanWindow):
             self.product_choice.clear()
             self.product_choice.addItem("Generic RF profile", None)
             if device:
-                known = {p.catalog_key for p in PROFILES if p.kind==device.kind.value}
+                known = {p.catalog_key for p in PROFILES if p.catalog_key}
                 for p in PROFILES:
                     if p.kind==device.kind.value:
                         self.product_choice.addItem(p.name,"model:"+p.key)
@@ -461,11 +468,12 @@ class InstallerWindow(PlanWindow):
                     break
 
     def _clear_overlays(self):
-        for item in [*self._device_items.values(), *self._route_items]:
+        for item in [*self._device_items.values(), *self._route_items, *self._mesh_items]:
             if item.scene() is self.scene:
                 self.scene.removeItem(item)
         self._device_items.clear()
         self._route_items.clear()
+        self._mesh_items.clear()
 
     def refresh(self):
         if self.installation is None:
@@ -510,6 +518,33 @@ class InstallerWindow(PlanWindow):
             item.setData(Qt.ItemDataRole.UserRole,d.id)
             item.setForeground(QColor("#167750" if row.route.reachable else "#a14545" if row.enabled else "#77818b"))
             self.health_list.addItem(item)
+            graphic = self._device_items.get(d.id)
+            if graphic and d.enabled:
+                graphic.setPen(make_pen("#168960" if row.route.reachable else "#bd4545", .065))
+        if self.show_mesh.isChecked():
+            used = set()
+            for row in self.health.rows:
+                for a_id,b_id in zip(row.route.ids,row.route.ids[1:]):
+                    pair = tuple(sorted((a_id,b_id)))
+                    if pair in used:
+                        continue
+                    used.add(pair)
+                    a,b = self.installation.get(a_id),self.installation.get(b_id)
+                    if a.floor==b.floor==self.current_floor:
+                        p,q=scene_point(a.position),scene_point(b.position)
+                        item=self.scene.addLine(p.x(),p.y(),q.x(),q.y(),make_pen("#6e9bb7",.05,True))
+                    elif self.current_floor in (a.floor,b.floor):
+                        local,remote=(a,b) if a.floor==self.current_floor else (b,a)
+                        p=scene_point(local.position)
+                        item=self.scene.addSimpleText(("Up" if remote.floor>local.floor else "Down")+f" to F{remote.floor}")
+                        item.setScale(.20/item.boundingRect().height())
+                        item.setBrush(QColor("#527c99"))
+                        item.setPos(p.x()-.25,p.y()+.30)
+                    else:
+                        continue
+                    item.setZValue(7)
+                    item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+                    self._mesh_items.append(item)
 
     def _update_route(self, cache=None):
         self.route_list.clear()

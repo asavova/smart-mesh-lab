@@ -61,3 +61,17 @@ def test_browser_health_and_optimisation():
     result=optimisation_payload(installation.property,payload)
     assert result["device_id"]==2
     assert result["after"]["reachable"]==2
+
+
+def test_physical_optimisation_is_repeatable_and_never_worse():
+    installation=load_scenario(GATE)
+    installation.radio=RadioSettings(reflections=False,interference_dbm=(-90.,))
+    initial=installation.snapshot()
+    plug=installation.devices[1]
+    result=optimise(installation,plug.id,max_trials=24)
+    assert result==optimise(installation,plug.id,max_trials=24)
+    assert result.after.score>=result.before.score
+    assert installation.snapshot()==initial
+    if result.new:
+        installation.move(plug.id,result.new)
+        assert assess(installation).score==result.after.score

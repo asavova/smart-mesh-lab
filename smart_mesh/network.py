@@ -110,7 +110,7 @@ class Installation:
 
     def set_catalog(self, device_id: int, catalog_id: str | None):
         profile = BY_CATALOG.get(catalog_id)
-        if profile and profile.kind == self.get(device_id).kind.value:
+        if profile:
             return self.set_model(device_id, profile.key)
         return self._replace(device_id, catalog_id=catalog_id, model_id=None,
                              tx_override=None, sensitivity_override=None)
