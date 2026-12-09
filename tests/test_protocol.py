@@ -119,3 +119,20 @@ def test_node_ids_survive_removal_and_other_network_can_reuse_id():
         i.add(DeviceKind.SENSOR,1,Point(3,3),node_id=3)
     assert i.add(DeviceKind.SENSOR,1,Point(3,3)).node_id==2
     assert i.add(DeviceKind.CONTROLLER,1,Point(4,4),home_id=DEFAULT_HOME+1,node_id=3).node_id==3
+
+
+@pytest.mark.parametrize("model,kind,series,listening,routing",[
+    ("zw189-c15",DeviceKind.REPEATER,"700",Listening.ALWAYS,True),
+    ("zw175-c16",DeviceKind.PLUG,"500",Listening.ALWAYS,True),
+    ("zwa057-c",DeviceKind.SENSOR,"800",Listening.SLEEPING,False),
+])
+def test_documented_eu_models_use_actual_series_and_role(model,kind,series,listening,routing):
+    from smart_mesh.profiles import BY_KEY
+    from smart_mesh.catalog import load_catalog,DEFAULT_CATALOG
+    i=load_scenario(GATE)
+    d=i.add(kind,1,Point(3,3))
+    i.set_model(d.id,model)
+    d=i.get(d.id)
+    assert d.generation==series and d.listening==listening and d.routing==routing
+    assert BY_KEY[model].catalog_key in {p.key for p in load_catalog(DEFAULT_CATALOG)}
+    assert BY_KEY[model].tx_dbm is None and BY_KEY[model].sensitivity_dbm is None

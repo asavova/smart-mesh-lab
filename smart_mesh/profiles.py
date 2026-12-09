@@ -72,6 +72,18 @@ PROFILES = (
                    "2 AA batteries", "500 series (ZM5202)", None, None, "unknown",
                    "0x0148/spirit.json",
                    "https://products.z-wavealliance.org/z-wave-product/komforthaus-spirit-z-wave-plus/", .5),
+    ProductProfile("zw189-c15", "Aeotec Range Extender 7 (ZW189-C15 EU)", "Dedicated repeater",
+                   "100–240 V AC mains", "700 series (ZGM130)", None, None, "unknown",
+                   "0x0371/zwa189.json",
+                   "https://products.z-wavealliance.org/z-wave-product/range-extender-7-3/", .35),
+    ProductProfile("zw175-c16", "Aeotec Smart Switch 7 (ZW175-C16 EU)", "Smart plug",
+                   "230 V mains (Type F)", "500 series (ZM5101)", None, None, "unknown",
+                   "0x0371/zw175.json",
+                   "https://products.z-wavealliance.org/z-wave-product/smart-switch-7-2/", .35),
+    ProductProfile("zwa057-c", "Aeotec aërQ 8 (ZWA057-C EU)", "Battery sensor",
+                   "CR14250 battery or USB-C", "800 series (EFR32ZG23)", None, None, "unknown",
+                   "0x0371/zwa057.json",
+                   "https://aeotec.freshdesk.com/support/solutions/articles/6000278046-a%C3%ABrq-temperature-and-humidity-sensor-8-technical-specification-", 1.2),
 )
 BY_KEY = {p.key: p for p in PROFILES}
 BY_CATALOG = {p.catalog_key: p for p in PROFILES if p.catalog_key}

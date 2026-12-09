@@ -101,6 +101,11 @@ class ProductLibrary(QDialog):
         for name in sorted({p.manufacturer for p in catalog}|{p.name.split()[0] for p in PROFILES},key=str.casefold):
             self.manufacturer.addItem(name,name)
         layout.addWidget(self.manufacturer)
+        self.generation=QComboBox()
+        for label,key in (("All hardware series",""),("300 series","300"),("500 series","500"),
+                          ("700 series","700"),("800 series","800"),("Unknown / unverified","unknown")):
+            self.generation.addItem(label,key)
+        layout.addWidget(self.generation)
         self.curated=QCheckBox("Only curated hardware profiles")
         layout.addWidget(self.curated)
         self.results=QListWidget()
@@ -120,6 +125,7 @@ class ProductLibrary(QDialog):
         self.kind.currentIndexChanged.connect(self.update_results)
         self.search.textChanged.connect(self.update_results)
         self.manufacturer.currentIndexChanged.connect(self.update_results)
+        self.generation.currentIndexChanged.connect(self.update_results)
         self.curated.toggled.connect(self.update_results)
         self.update_results()
 
@@ -127,17 +133,19 @@ class ProductLibrary(QDialog):
         role=self.kind.currentData()
         query=self.search.text().casefold().split()
         manufacturer=self.manufacturer.currentData()
+        generation=self.generation.currentData()
         known={p.catalog_key for p in PROFILES if p.catalog_key}
         entries=[]
         for p in PROFILES:
-            if p.kind!=role:
+            series=next((g for g in ("300","500","700","800") if p.generation.startswith(g)),"unknown")
+            if p.kind!=role or (generation and generation!=series):
                 continue
             record=next((x for x in self.catalog if x.key==p.catalog_key),None)
             maker=record.manufacturer if record else p.name.split()[0]
             text=p.name+" "+p.generation+" "+(record.display_name if record else "")
             if (not manufacturer or maker==manufacturer) and all(q in text.casefold() for q in query):
                 entries.append((p.name+" — curated profile","model:"+p.key,p.name,p.description()))
-        if not self.curated.isChecked():
+        if not self.curated.isChecked() and generation in ('','unknown'):
             for p in self.catalog:
                 if p.key in known or (manufacturer and p.manufacturer!=manufacturer):
                     continue
