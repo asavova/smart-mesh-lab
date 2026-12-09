@@ -12,15 +12,17 @@ from .catalog import load_catalog
 from PySide6.QtWidgets import QFileDialog, QDoubleSpinBox, QMessageBox, QApplication
 from .profiles import PROFILES, BY_KEY
 from .optimizer import assess, optimise
-from .network import DeviceKind, Installation, find_route, device_height, radio_parameters
+from .network import DeviceKind, Installation, find_route, device_height, radio_parameters, DEFAULT_HOME, Listening
+from .traffic import simulate, workload
+from PySide6.QtWidgets import QDialog, QFormLayout, QDialogButtonBox, QInputDialog, QPlainTextEdit, QScrollArea
 from .scenarios import EXAMPLES, GATE, GATE_PLUG_POSITION, SCENARIOS, populate
 from .view import make_pen, plan_point, scene_point, WallItem
 from .window import MainWindow as PlanWindow, DEFAULT_PLAN
 
 DEVICE_COLORS = {DeviceKind.CONTROLLER: "#234f80", DeviceKind.PLUG: "#167d78",
-                 DeviceKind.REPEATER: "#7757a8", DeviceKind.SENSOR: "#b86c29"}
+                 DeviceKind.REPEATER: "#7757a8", DeviceKind.SENSOR: "#b86c29", DeviceKind.SWITCH: "#256b87", DeviceKind.DIMMER: "#5682a3", DeviceKind.LOCK: "#9b6161", DeviceKind.THERMOSTAT: "#b68b35"}
 DEVICE_SYMBOLS = {DeviceKind.CONTROLLER: "C", DeviceKind.PLUG: "P",
-                  DeviceKind.REPEATER: "R", DeviceKind.SENSOR: "S"}
+                  DeviceKind.REPEATER: "R", DeviceKind.SENSOR: "S", DeviceKind.SWITCH: "W", DeviceKind.DIMMER: "D", DeviceKind.LOCK: "L", DeviceKind.THERMOSTAT: "T"}
 
 
 class DeviceItem(QGraphicsEllipseItem):
@@ -75,6 +77,9 @@ class InstallerWindow(PlanWindow):
         self._ready = False
         self.catalog = load_catalog()
         self.health = None
+        self.active_home = DEFAULT_HOME
+        self.homes = {DEFAULT_HOME}
+        self.placement_role = 'primary'
         super().__init__(None)
         self.resize(1350, 830)
         self._build_palette()
@@ -90,6 +95,17 @@ class InstallerWindow(PlanWindow):
         panel.setFixedWidth(205)
         panel.setStyleSheet("QFrame {background: white;}")
         layout = QVBoxLayout(panel)
+        layout.addWidget(QLabel("HOME ID / NETWORK"))
+        self.home_choice = QComboBox()
+        self.home_choice.currentIndexChanged.connect(self.change_home)
+        layout.addWidget(self.home_choice)
+        add_home = QPushButton("Add independent network")
+        add_home.clicked.connect(self.add_home)
+        layout.addWidget(add_home)
+        self.role_choice = QComboBox()
+        self.role_choice.addItems(["Primary controller","Secondary controller"])
+        self.role_choice.currentIndexChanged.connect(self.change_home)
+        layout.addWidget(self.role_choice)
         layout.addWidget(QLabel("INSTALL DEVICES"))
         for kind in DeviceKind:
             button = QPushButton(kind.value)
@@ -152,7 +168,15 @@ class InstallerWindow(PlanWindow):
         self.device_list = QListWidget()
         self.device_list.itemClicked.connect(self._device_list_clicked)
         layout.addWidget(self.device_list, 1)
-        self.body_layout.insertWidget(0, panel)
+        traffic = QPushButton("Run traffic simulation")
+        traffic.clicked.connect(self.run_traffic)
+        layout.addWidget(traffic)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFixedWidth(235)
+        scroll.setWidget(panel)
+        self.body_layout.insertWidget(0, scroll)
+        self.refresh_homes()
 
     def _build_device_inspector(self):
         layout = self.inspector.layout()
@@ -170,6 +194,9 @@ class InstallerWindow(PlanWindow):
         self.model_details = QLabel()
         self.model_details.setWordWrap(True)
         form.addWidget(self.model_details)
+        self.protocol_button = QPushButton("Network / radio capabilities")
+        self.protocol_button.clicked.connect(self.edit_protocol)
+        form.addWidget(self.protocol_button)
         self.height_box = QDoubleSpinBox()
         self.height_box.setRange(0,10)
         self.height_box.setDecimals(2)
@@ -215,6 +242,9 @@ class InstallerWindow(PlanWindow):
         self._route_items.clear()
         self._mesh_items.clear()
         self.installation = Installation(self.property_model)
+        self.homes = {DEFAULT_HOME}
+        self.active_home = DEFAULT_HOME
+        self.refresh_homes()
         with QSignalBlocker(self.radio_mode):
             self.radio_mode.setCurrentIndex(0)
         self.installation.radio = self.radio_settings()
@@ -237,10 +267,98 @@ class InstallerWindow(PlanWindow):
             self._mesh_items.clear()
             self.refresh()
 
+    def refresh_homes(self):
+        with QSignalBlocker(self.home_choice):
+            self.home_choice.clear()
+            for home in sorted(self.homes):
+                self.home_choice.addItem(f"{home:08X}",home)
+            self.home_choice.setCurrentIndex(self.home_choice.findData(self.active_home))
+
+    def change_home(self,*_):
+        if self.home_choice.currentData() is None:
+            return
+        self.active_home=self.home_choice.currentData()
+        self.placement_role="secondary" if self.role_choice.currentIndex()==1 else "primary"
+        if self.installation is not None:
+            self.controller_button.setEnabled(self.placement_role=="secondary" or self.installation.primary(self.active_home) is None)
+
+    def add_home(self):
+        value,ok=QInputDialog.getText(self,"New network","Home ID (8 hexadecimal digits)",text=f"{max(self.homes)+1:08X}")
+        if not ok:
+            return
+        try:
+            home=int(value,16)
+            if not 1<=home<=0xffffffff or home in self.homes:
+                raise ValueError()
+        except ValueError:
+            QMessageBox.warning(self,"Invalid Home ID","Enter a unique nonzero 32-bit hexadecimal Home ID.")
+            return
+        self.homes.add(home)
+        self.active_home=home
+        self.refresh_homes()
+        self.change_home()
+
+    def edit_protocol(self):
+        if self.selected_id is None:
+            return
+        d=self.installation.get(self.selected_id)
+        dialog=QDialog(self)
+        dialog.setWindowTitle("Classic mesh capabilities (assumed unless documented)")
+        form=QFormLayout(dialog)
+        def combo(label,values,selected):
+            box=QComboBox()
+            box.addItems(values)
+            box.setCurrentText(selected)
+            form.addRow(label,box)
+            return box
+        home=combo("Home ID",[f"{h:08X}" for h in sorted(self.homes)],f"{d.home_id:08X}")
+        role=combo("Controller role",["primary","secondary"],d.controller_role or "primary")
+        role.setEnabled(d.kind==DeviceKind.CONTROLLER)
+        gen=combo("Hardware series",["unknown","300","500","700","800"],d.generation)
+        mode=combo("Listening",["AL","FL","NL"],d.listening.value)
+        rates=QLineEdit(",".join(str(r) for r in d.rates));form.addRow("Rates (kbps)",rates)
+        routing=QCheckBox();routing.setChecked(d.routing);form.addRow("Routing capable",routing)
+        beam=QCheckBox();beam.setChecked(d.beaming);form.addRow("Can transmit wake beam",beam)
+        wake=combo("FLiRS interval (ms)",["250","1000"],str(d.wake_ms))
+        security=QLineEdit(",".join(d.security));form.addRow("Security classes (metadata)",security)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);form.addRow(buttons)
+        if dialog.exec()!=QDialog.DialogCode.Accepted:
+            return
+        trial=self.installation.copy()
+        try:
+            trial.assign_network(d.id,int(home.currentText(),16),role.currentText() if d.kind==DeviceKind.CONTROLLER else None)
+            trial.set_capabilities(d.id,generation=gen.currentText(),rates=tuple(float(r) for r in rates.text().split(",")),
+                                   listening=mode.currentText(),routing=routing.isChecked(),beaming=beam.isChecked(),
+                                   wake_ms=int(wake.currentText()),security=tuple(s.strip() for s in security.text().split(",") if s.strip()))
+        except ValueError as exc:
+            QMessageBox.warning(self,"Invalid capabilities",str(exc));return
+        self.installation=trial
+        self.refresh()
+
+    def run_traffic(self):
+        if self.installation is None:
+            return
+        outage=None
+        if self.selected_id is not None and QMessageBox.question(self,"Outage scenario","Disable selected device at 1000 ms during this simulation?")==QMessageBox.StandardButton.Yes:
+            outage=self.selected_id
+        try:
+            result=simulate(self.installation,workload(self.installation,5,1000),outage,1000 if outage else None)
+        except ValueError as exc:
+            QMessageBox.warning(self,"Traffic",str(exc));return
+        dialog=QDialog(self)
+        dialog.resize(720,550);dialog.setWindowTitle("Estimated classic traffic")
+        layout=QVBoxLayout(dialog)
+        layout.addWidget(QLabel(f"Delivered {result.delivered}/{result.offered}; retries {result.retries}; explorer searches {result.explorations}\nMean latency {result.mean_latency_ms}; P95 {result.p95_latency_ms} ms; contention {result.contention_ms} ms\nChannel utilisation {result.channel_utilisation}; first post-outage success {result.recovery_ms} ms"))
+        trace=QPlainTextEdit();trace.setReadOnly(True)
+        trace.setPlainText("\n".join(str(e) for e in result.events))
+        layout.addWidget(trace)
+        dialog.exec()
+
     def begin_placement(self, kind):
         if self.installation is None:
             return
-        if kind == DeviceKind.CONTROLLER and self.installation.controller is not None:
+        if kind == DeviceKind.CONTROLLER and self.placement_role=='primary' and self.installation.primary(self.active_home) is not None:
             return
         self._placing_kind = kind
         self.view.placing = True
@@ -257,7 +375,8 @@ class InstallerWindow(PlanWindow):
         if self._placing_kind is None:
             return
         try:
-            device = self.installation.add(self._placing_kind, self.current_floor, Point(x, y))
+            device = self.installation.add(self._placing_kind, self.current_floor, Point(x, y),home_id=self.active_home,
+                                           controller_role=self.placement_role if self._placing_kind==DeviceKind.CONTROLLER else None)
         except ValueError as exc:
             self.placement_hint.setText(str(exc))
             return
@@ -451,10 +570,13 @@ class InstallerWindow(PlanWindow):
             tx,rx = radio_parameters(device,settings)
             details += f"\nRF inputs: TX {tx:+g} / RX {rx:g} dBm; mount {device_height(self.property_model,device)-self.property_model.floor(device.floor).elevation:.2f} m"
             self.model_details.setText(details)
+        self.protocol_button.setEnabled(device is not None)
         self.optimise_selected_button.setEnabled(bool(device and device.enabled and (device.kind==DeviceKind.CONTROLLER or device.kind.forwards)))
         if device:
             self.device_details.setText(f"{device.kind.value} | Floor {device.floor}\n"
-                                        f"X {device.position.x:.2f} m · Y {device.position.y:.2f} m")
+                                        f"X {device.position.x:.2f} m · Y {device.position.y:.2f} m\n"
+                                        f"Home {device.home_id:08X} · Node {device.node_id} · {device.controller_role or device.listening.value}\n"
+                                        f"Series {device.generation} · rates {device.rates} kbps")
         else:
             self.device_details.setText("Select a device on the plan or in the list.")
 
@@ -484,7 +606,7 @@ class InstallerWindow(PlanWindow):
             self.device_list.clear()
             for device in self.installation.devices:
                 suffix = "" if device.enabled else " (off)"
-                item = QListWidgetItem(f"{device.name}{suffix}\nFloor {device.floor} · {device.kind.value}")
+                item = QListWidgetItem(f"{device.name}{suffix}\nF{device.floor} · {device.kind.value} · {device.home_id:08X}/{device.node_id}")
                 item.setData(Qt.ItemDataRole.UserRole, device.id)
                 self.device_list.addItem(item)
                 if device.floor == self.current_floor:
@@ -494,7 +616,7 @@ class InstallerWindow(PlanWindow):
                     if device.id == self.selected_id:
                         self.scene.clearSelection()
                         graphic.setSelected(True)
-            self.controller_button.setEnabled(self.installation.controller is None)
+            self.controller_button.setEnabled(self.placement_role=='secondary' or self.installation.primary(self.active_home) is None)
             self._sync_device_list_selection()
             self._update_device_inspector()
             cache = {}
@@ -509,7 +631,7 @@ class InstallerWindow(PlanWindow):
         weakest = self.health.weakest
         detail = f" · weakest {weakest:.1f} dB" if weakest is not None else ""
         self.health_label.setText(f"{self.health.reachable}/{self.health.active} enabled nodes reachable{detail}")
-        self.optimise_button.setEnabled(bool(self.installation.controller and self.installation.controller.enabled and self.health.active))
+        self.optimise_button.setEnabled(bool(any(d.is_primary and d.enabled for d in self.installation.devices) and self.health.active))
         for row in self.health.rows:
             d = self.installation.get(row.device_id)
             status = "Off" if not row.enabled else ("Reachable" if row.route.reachable else "Unreachable")

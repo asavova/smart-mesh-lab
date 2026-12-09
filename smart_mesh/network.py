@@ -218,8 +218,9 @@ class Installation:
         profile = BY_KEY[model_id]
         if profile.kind != self.get(device_id).kind.value:
             raise ValueError("Product role does not match the device kind")
+        generation=next((g for g in ('300','500','700','800') if profile.generation.startswith(g)), 'unknown')
         return self._replace(device_id, model_id=profile.key, catalog_id=profile.catalog_key,
-                             tx_override=None, sensitivity_override=None)
+                             generation=generation, tx_override=None, sensitivity_override=None)
 
     def set_radio_overrides(self, device_id: int, mount_height=None,
                             tx_override=None, sensitivity_override=None):

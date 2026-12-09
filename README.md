@@ -117,3 +117,5 @@ Show all routed links draws the union of the active routes in blue; selected rou
 See [protocol constraints and assumptions](docs/protocol.md). Minimum-equipment optimisation is deliberately deferred; see [design](docs/minimum-equipment.md). Existing relocation search remains available.
 
 Traffic workload is a deterministic discrete-event approximation. See docs/protocol.md for scope, especially contention and retry assumptions.
+
+Both UIs now allow separate Home IDs and primary/secondary controller placement, capability editing (series, rates, listening, forwarding, beaming and security metadata), and traffic simulation with an optional selected-node outage. Browser and desktop show the active routes for all networks. Device positions and membership are independent; Home ID changes are simulated re-inclusion, not actual radio inclusion. Node IDs in browser API are allocated for each request in stable client-ID order; persistent inclusion state is not implemented.
