@@ -120,3 +120,33 @@ def test_model_profile_selection(window):
     window.product_choice.setCurrentIndex(index)
     assert window.installation.get(sensor.id).model_id=="fgdw-002-eu"
     assert "+2" in window.model_details.text()
+
+
+def test_save_open_project_in_desktop(window,tmp_path):
+    from smart_mesh.scenarios import MULTI_HOME
+    from smart_mesh.network import DEFAULT_HOME
+    window.open_example(MULTI_HOME)
+    window.homes.add(DEFAULT_HOME+2)
+    window.active_home=DEFAULT_HOME+2
+    window.refresh_homes()
+    window.show_mesh.setChecked(False)
+    window.role_choice.setCurrentIndex(1)
+    window.traffic_cycles=9
+    state=window.project_state()
+    expected=state.installation.snapshot()
+    path=tmp_path/"layout.mesh.json"
+    window.save_project_file(path)
+    window.open_example(GATE)
+    window.open_project_file(path)
+    assert window.installation.snapshot()==expected
+    assert window.project_state().view==state.view
+    assert window.tabs.count()==3
+    assert window.current_floor==state.view.floor
+    assert window.device_list.count()==len(state.installation.devices)
+    assert window.project_path==path
+    bad=tmp_path/"broken.mesh.json"
+    bad.write_text('{"format":"smart-mesh-lab","version":99}')
+    with pytest.raises(ValueError):
+        window.open_project_file(bad)
+    assert window.installation.snapshot()==expected
+    assert window.project_state().view==state.view
