@@ -26,6 +26,8 @@ jobs:
           node-version: '22'
       - run: npm --prefix web install
       - run: npm --prefix web run build
+      - name: Install pinned full catalogue using the application
+        run: python -m smart_mesh.catalog
       - name: Browser server smoke test
         run: |
           python -m smart_mesh.browser &
@@ -51,14 +53,6 @@ jobs:
           set -e
           test "$result" -eq 124
 
-      - name: Fetch and verify full upstream device catalog
-        run: |
-          revision=0f4818b6e8e7dc5c7549c7699e5a96c167c49afd
-          mkdir -p full-catalog
-          curl -fsSL "https://codeload.github.com/zwave-js/zwave-js/tar.gz/$revision" -o /tmp/zwave-js.tar.gz
-          tar -xzf /tmp/zwave-js.tar.gz -C full-catalog --strip-components=1 "zwave-js-$revision/LICENSE" "zwave-js-$revision/packages/config/config/devices"
-          python -c "from smart_mesh.catalog import load_catalog; p=load_catalog('full-catalog/packages/config/config/devices'); print(len(p), 'device records'); assert len(p)>1000"
-          cp data/zwave-js/SOURCE.json full-catalog/SOURCE.json
       - uses: actions/upload-artifact@v4
         with:
           name: zwave-js-full-catalog

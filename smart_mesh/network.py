@@ -226,12 +226,12 @@ class Installation:
         if profile:
             return self.set_model(device_id, profile.key)
         return self._replace(device_id, catalog_id=catalog_id, model_id=None,
-                             tx_override=None, sensitivity_override=None)
+                             generation="unknown",rates=(9.6,40,100),tx_override=None,sensitivity_override=None)
 
     def set_model(self, device_id: int, model_id: str | None):
         if model_id is None:
             return self._replace(device_id, model_id=None, catalog_id=None,
-                                 tx_override=None, sensitivity_override=None)
+                                 generation="unknown",rates=(9.6,40,100),tx_override=None,sensitivity_override=None)
         profile = BY_KEY[model_id]
         if profile.kind != self.get(device_id).kind.value:
             raise ValueError("Product role does not match the device kind")

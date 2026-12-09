@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 from urllib.parse import unquote
 
-from .catalog import load_catalog
+from .catalog import load_catalog, install_full_catalog
 from .geometry import Point, DisplayArc, DisplayLine
 from .importer import load_plan
 from .network import Installation, DeviceKind, find_route, DEFAULT_HOME
@@ -143,8 +143,12 @@ def make_handler(plans, directory, catalog):
             if origin and origin!=f"http://{self.headers.get('Host')}":
                 self._send(403,{"error":"Cross-origin request rejected"})
                 return
+            nonlocal catalog
             try:
-                if self.path=="/api/import":
+                if self.path=="/api/catalog/install":
+                    catalog=install_full_catalog()
+                    self._send(200,[asdict(p) for p in catalog])
+                elif self.path=="/api/import":
                     key=uuid4().hex+".dxf"
                     path=directory/key
                     path.write_bytes(self._body())
