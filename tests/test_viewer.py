@@ -35,7 +35,7 @@ def test_startup_click_wall_and_gap(window, app):
     assert window.property_model.source.name == "single_storey.dxf"
     view = window.view
     QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton,
-                     pos=view.mapFromScene(QPointF(5, 0)))
+                     pos=view.mapFromScene(QPointF(6, 0)))
     app.processEvents()
     assert "Length: 12.00 m" in window.inspector.details.text()
     assert "Brick" in window.inspector.details.text()
@@ -49,11 +49,13 @@ def test_open_switch_and_clear(window, app):
     assert window.tabs.count() == 3
     view = window.view
     view.zoom_by(2)
+    before_pan = view.camera[1]
     center = view.viewport().rect().center()
     QTest.mousePress(view.viewport(), Qt.MouseButton.MiddleButton, pos=center)
     QTest.mouseMove(view.viewport(), center + QPoint(40, 30))
     QTest.mouseRelease(view.viewport(), Qt.MouseButton.MiddleButton, pos=center + QPoint(40, 30))
     scale, location = view.camera
+    assert (location - before_pan).manhattanLength() > 0.1
     for index in (1, 2, 0):
         window.tabs.setCurrentIndex(index)
         app.processEvents()
