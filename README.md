@@ -83,3 +83,15 @@ The bundled Z-Wave JS configuration subset is preserved with its MIT license and
 ## Independent measurements
 
 Run python -m smart_mesh.validation PLAN.dxf MEASUREMENTS.csv --tx-dbm 0 --antenna-gain-db -3 . CSV columns: tx_x,tx_y,tx_z,rx_x,rx_y,rx_z,rssi_dbm, in metres in the shared building frame. The evaluator reports bias, MAE and RMSE and rejects empty inputs. No measured file is bundled; use independent held-out measurements. Swiss Dwellings (CC BY 4.0, https://archilyse.standfest.science/swiss-dwellings) is a candidate source of real metric geometry, but not imported and not a radio survey.
+
+## Linux and local browser
+
+Desktop remains available with python -m smart_mesh. Browser uses the identical Python RF and mesh engine and a TypeScript Canvas client, without a remote backend. From the repository root:
+
+```sh
+npm --prefix web install
+npm --prefix web run build
+python -m smart_mesh.browser
+```
+
+Open http://127.0.0.1:8765 . Node is needed only to build; Python serves all local assets. Use --catalog PATH to import a full local Z-Wave JS devices directory. Browser supports DXF upload, device placement and dragging, floor navigation, inspection, catalog identity, route calculation and both legacy examples. Browser layout is in memory only. First install requires internet, runtime does not.
