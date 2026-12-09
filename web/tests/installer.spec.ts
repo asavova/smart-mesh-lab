@@ -81,9 +81,14 @@ test("save and reopen complete portable project in a fresh browser page",async (
  await page.locator("#openExample").click();
  await expect(page.locator("#floorInfo")).toContainText("three_storey.dxf");
  await page.getByRole("button",{name:"Dimmer B · F2",exact:true}).click();
+ await page.route("**/api/network",async route=>{const response=await route.fetch();await new Promise(r=>setTimeout(r,150));await route.fulfill({response})});
+ const refresh=page.waitForResponse(r=>r.url().endsWith("/api/network"));
  await page.locator("#product").selectOption("model:fgd-212-eu");
  await page.locator("#name").fill("Kitchen dimmer");
+ await refresh;
+ await expect(page.locator("#name")).toHaveValue("Kitchen dimmer");
  await page.locator("#name").press("Tab");
+ await page.unroute("**/api/network");
  await expect(page.getByRole("button",{name:"Kitchen dimmer · F2",exact:true})).toBeVisible();
  await page.locator("#enabled").uncheck();
  await page.locator("#mode").selectOption("physical");
