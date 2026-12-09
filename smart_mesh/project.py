@@ -322,13 +322,21 @@ def decode_project(data):
         raise ValueError(f"Invalid project: {exc}") from exc
 
 
-def encode_project(project):
+def _encode(project):
     i=project.installation
     value={"format":FORMAT,"version":VERSION,"plan":property_payload(i.property),
            "devices":[device_payload(d) for d in i.devices],"radio":asdict(i.radio) if i.radio else None,
            "view":asdict(project.view),"next_id":i.next_id}
-    data=(json.dumps(value,ensure_ascii=False,allow_nan=False,indent=2)+"\n").encode("utf-8")
-    decode_project(data)  # Apply the same validation before saving.
+    return (json.dumps(value,ensure_ascii=False,allow_nan=False,indent=2)+"\n").encode("utf-8")
+
+
+def encode_project(project):
+    # Normalize numeric representations on the first write. This makes
+    # save/open/save stable even when original scenario points were integers.
+    canonical=decode_project(_encode(project))
+    data=_encode(canonical)
+    if len(data)>MAX_PROJECT_BYTES:
+        raise ValueError("Project exceeds 8 MiB")
     return data
 
 

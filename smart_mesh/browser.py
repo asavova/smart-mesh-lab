@@ -151,7 +151,7 @@ def make_handler(plans, directory, catalog):
                     try:
                         model=load_plan(path)
                         name=unquote(self.headers.get('X-Plan-Name',''))
-                        if name and len(name)<=255 and '/' not in name and '\\\\' not in name and not any(ord(c)<32 for c in name):
+                        if name and name not in ('.','..') and len(name)<=255 and '/' not in name and chr(92) not in name and not any(ord(c)<32 for c in name):
                             model=replace(model,source=Path(name))
                     finally:
                         path.unlink(missing_ok=True)
