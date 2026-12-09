@@ -101,6 +101,7 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(self.fit_button)
         outer.addLayout(toolbar)
         body = QHBoxLayout()
+        self.body_layout = body
         self.scene = PlanScene(self)
         self.view = PlanView(self.scene)
         self.fit_button.clicked.connect(self.view.fit_again)

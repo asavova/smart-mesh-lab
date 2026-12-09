@@ -1,0 +1,73 @@
+import os
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from smart_mesh.geometry import Point
+from smart_mesh.installer import InstallerWindow
+from smart_mesh.network import DeviceKind
+from smart_mesh.scenarios import GATE, GATE_PLUG_POSITION, UPSTAIRS
+
+
+@pytest.fixture
+def window():
+    app = QApplication.instance() or QApplication([])
+    widget = InstallerWindow()
+    widget.show()
+    app.processEvents()
+    yield widget
+    widget.close()
+
+
+def test_gate_workflow(window):
+    window.open_example(GATE)
+    controller, plug, sensor = window.installation.devices
+    assert "unreachable" in window.route_status.text()
+    window.move_example_button.click()
+    assert window.route.ids == (controller.id, plug.id, sensor.id)
+    assert len(window._route_items) == 2
+    window.select_device(plug.id)
+    window.enabled_box.click()
+    assert not window.route.reachable
+    window.enabled_box.click()
+    assert window.route.reachable
+    window.remove_button.click()
+    assert not window.route.reachable
+
+
+def test_floor_navigation_and_device_coordinates(window):
+    window.open_example(UPSTAIRS)
+    controller, repeater, sensor = window.installation.devices
+    assert window.current_floor == 3
+    assert window.route.reachable
+    assert window.route_list.count() == 3
+    window._device_list_clicked(window.route_list.item(1))
+    assert window.current_floor == 2
+    assert window.selected_id == repeater.id
+    assert window.installation.get(repeater.id).position == Point(8, 5)
+    assert len(window._route_items) == 4
+    window.open_example(GATE)
+    assert window.tabs.count() == 1
+    assert window.device_list.count() == 3
+    assert not window.route.reachable
+
+
+def test_place_rename_and_remove(window):
+    window.begin_placement(DeviceKind.CONTROLLER)
+    QTest.mouseClick(window.view.viewport(), Qt.MouseButton.LeftButton,
+                     pos=window.view.mapFromScene(QPointF(2, -2)))
+    assert window.installation.controller is not None
+    assert not window.controller_button.isEnabled()
+    window.begin_placement(DeviceKind.PLUG)
+    QTest.mouseClick(window.view.viewport(), Qt.MouseButton.LeftButton,
+                     pos=window.view.mapFromScene(QPointF(3, -2)))
+    plug = window.installation.devices[-1]
+    assert plug.kind == DeviceKind.PLUG
+    window.device_name.setText("Kitchen plug")
+    window.rename_selected()
+    assert window.installation.get(plug.id).name == "Kitchen plug"
+    window.remove_button.click()
+    assert len(window.installation.devices) == 1

@@ -4,7 +4,8 @@ import sys
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from .importer import PlanImportError
-from .window import DEFAULT_PLAN, MainWindow
+from .window import DEFAULT_PLAN
+from .installer import InstallerWindow
 
 
 def main():
@@ -14,7 +15,7 @@ def main():
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Smart Mesh Lab")
     try:
-        window = MainWindow(args.plan)
+        window = InstallerWindow(args.plan)
     except PlanImportError as exc:
         QMessageBox.critical(None, "Cannot open plan", str(exc))
         return 1

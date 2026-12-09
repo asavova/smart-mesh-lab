@@ -117,6 +117,7 @@ class PlanScene(QGraphicsScene):
 class PlanView(QGraphicsView):
     cursor_position = Signal(float, float)
     zoom_changed = Signal(float)
+    placement_requested = Signal(float, float)
 
     def __init__(self, scene, parent=None):
         super().__init__(scene, parent)
@@ -125,6 +126,7 @@ class PlanView(QGraphicsView):
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setMouseTracking(True)
         self._pan_origin = None
+        self.placing = False
         self._fit_rect = None
         self._base_scale = 1.0
         self.setMinimumSize(420, 300)
@@ -162,6 +164,11 @@ class PlanView(QGraphicsView):
             super().wheelEvent(event)
 
     def mousePressEvent(self, event):
+        if self.placing and event.button() == Qt.MouseButton.LeftButton:
+            p = plan_point(self.mapToScene(event.position().toPoint()))
+            self.placement_requested.emit(p.x, p.y)
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.MiddleButton:
             self._pan_origin = event.position().toPoint()
             self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)

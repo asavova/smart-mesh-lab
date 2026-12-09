@@ -1,6 +1,6 @@
 # Smart Mesh Lab
 
-Offline desktop property viewer for Z-Wave installation planning. This version imports and inspects 2D house plans. It does not yet model radio propagation, devices or mesh routes.
+Offline desktop property viewer for Z-Wave installation planning. This version imports dimensioned 2D house plans, supports virtual device installation and estimates classic Z-Wave mesh routes.
 
 ## Run
 
@@ -59,3 +59,13 @@ The Qt interaction tests use the offscreen platform and require PySide6; importe
 - `smart_mesh/window.py`: document lifecycle, floor tabs and inspector.
 
 The scene is rendered directly from the property model, not from a separate drawing representation.
+
+## Virtual installation
+
+Choose a device from the left palette, then click the plan. Drag a device to move it; select it to rename, disable or remove it. Only one controller is allowed. All floors share one device list. Positions are metres in building coordinates. Open Plan replaces the current installation; installations are in-memory only in this version. Use Test Connection to display a route; clicking a route row jumps to that device's floor. The tested target remains active while other devices are edited.
+
+Example networks: open Gate sensor — move the plug, test the unreachable gate sensor, drag the plug to (8.5, 7.5) or use Move plug to back door, then disable it. Open Three-storey — upstairs route to see a top-floor sensor connected via the landing repeater.
+
+## Estimated mesh model
+
+This is an illustrative engineering approximation, not measured RF performance or a validated Z-Wave propagation model. Constants are in smart_mesh/network.py: 20 log10(distance / 1 m), a 27 dB relative budget, wall loss proportional to thickness (brick 8, concrete 12, drywall 5, wood 4 dB per 250 mm), and 10 dB per 200 mm slab. Device heights default to 1 m, bounded by half the floor clear height. Each wall's 3D footprint is intersected once; door gaps avoid wall loss. Slabs are assumed concrete and continuous between storeys; staircase voids and window glazing are not yet physical obstacles/openings. No protocol timing, interference, antenna calibration or real device database is included. Only enabled plugs and repeaters forward. Routes use at most four intermediate repeaters; fewest hops first, then strongest weakest margin, then stable device-ID order. All calculations are offline and deterministic.
