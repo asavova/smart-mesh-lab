@@ -345,6 +345,14 @@ class InstallerWindow(PlanWindow):
         self.height_box.setSuffix(" m")
         self.height_box.editingFinished.connect(self.update_height)
         form.addWidget(self.height_box)
+        form.addWidget(QLabel("TX override (dBm; blank = default)"))
+        self.tx_box=QLineEdit()
+        self.tx_box.editingFinished.connect(self.update_height)
+        form.addWidget(self.tx_box)
+        form.addWidget(QLabel("RX override (dBm; blank = default)"))
+        self.rx_box=QLineEdit()
+        self.rx_box.editingFinished.connect(self.update_height)
+        form.addWidget(self.rx_box)
         import_catalog = QPushButton("Import Z-Wave JS catalog")
         import_catalog.clicked.connect(self.import_catalog)
         form.addWidget(import_catalog)
@@ -793,8 +801,12 @@ class InstallerWindow(PlanWindow):
         if self.selected_id is None or self._syncing:
             return
         d = self.installation.get(self.selected_id)
-        self.installation.set_radio_overrides(d.id,self.height_box.value() or None,
-                                              d.tx_override,d.sensitivity_override)
+        try:
+            tx=float(self.tx_box.text()) if self.tx_box.text().strip() else None
+            rx=float(self.rx_box.text()) if self.rx_box.text().strip() else None
+            self.installation.set_radio_overrides(d.id,self.height_box.value() or None,tx,rx)
+        except ValueError as exc:
+            self.statusBar().showMessage(str(exc),6000)
         self.refresh()
 
     def _health_clicked(self,item):
@@ -858,6 +870,11 @@ class InstallerWindow(PlanWindow):
             self.product_choice.setEnabled(device is not None)
             self.change_model_button.setEnabled(device is not None)
             self.height_box.setEnabled(device is not None)
+        for widget,value in ((self.tx_box,device.tx_override if device else None),
+                             (self.rx_box,device.sensitivity_override if device else None)):
+            with QSignalBlocker(widget):
+                widget.setText("" if value is None else str(value))
+                widget.setEnabled(device is not None)
         self.model_details.setText("")
         if device:
             profile = BY_KEY.get(device.model_id)

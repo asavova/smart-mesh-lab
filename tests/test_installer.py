@@ -150,3 +150,26 @@ def test_save_open_project_in_desktop(window,tmp_path):
         window.open_project_file(bad)
     assert window.installation.snapshot()==expected
     assert window.project_state().view==state.view
+
+
+def test_library_search_place_real_model_and_radio_override(window):
+    from smart_mesh.installer import ProductLibrary
+    from smart_mesh.network import DeviceKind
+    from smart_mesh.geometry import Point
+    dialog=ProductLibrary(window,window.catalog,DeviceKind.CONTROLLER)
+    dialog.search.setText("Z-Stick 7")
+    assert dialog.results.count()==1
+    kind,key,name=dialog.selection()
+    assert key=="model:zwa010-c"
+    window.begin_placement(kind,key,name)
+    window.place_at(2,2)
+    d=window.installation.devices[-1]
+    assert d.model_id=="zwa010-c" and d.name==name and d.generation=="700"
+    window.tx_box.setText("3.5")
+    window.rx_box.setText("-96")
+    window.update_height()
+    d=window.installation.get(d.id)
+    assert d.tx_override==3.5 and d.sensitivity_override==-96
+    dialog.search.setText("not-a-real-model-1234")
+    assert dialog.results.count()==0
+    dialog.close()

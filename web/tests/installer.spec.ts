@@ -131,3 +131,44 @@ test("save and reopen complete portable project in a fresh browser page",async (
  await expect(page.locator("#status")).toContainText("Invalid project");
  await expect(page.locator("#name")).toHaveValue("Kitchen dimmer");
 });
+
+
+test("full catalogue and real-model placement",async ({page})=>{
+ await page.goto("/");
+ await expect(page.locator("#floorInfo")).toContainText("single_storey.dxf");
+ const response=await page.request.get("/api/catalog");
+ const catalog=await response.json();
+ expect(catalog.length).toBeGreaterThan(5);
+ const status=page.locator("#catalogStatus");
+ await expect(status).toContainText(String(catalog.length)+" catalogue records");
+ await page.locator("#chooseModel").click();
+ await page.locator("#libraryKind").selectOption("Controller");
+ await page.locator("#libraryCurated").check();
+ await page.locator("#librarySearch").fill("Z-Stick 7");
+ await expect(page.locator("#libraryResults option")).toHaveCount(1);
+ await expect(page.locator("#libraryDetails")).toContainText("4.8");
+ await page.locator("#libraryApply").click();
+ await expect(page.locator("#hint")).toContainText("Aeotec Z-Stick 7");
+ const p=await (await page.request.get("/api/plan/single_storey.dxf")).json(),b=p.bounds;
+ const c=page.locator("#plan"),box=(await c.boundingBox())!;
+ const scale=Math.max(3,Math.min((box.width-38)/(b.right-b.left),(box.height-38)/(b.top-b.bottom)));
+ const ox=box.width/2-(b.left+b.right)/2*scale,oy=box.height/2+(b.bottom+b.top)/2*scale;
+ await c.click({position:{x:ox+2*scale,y:oy-2*scale}});
+ await expect(page.locator("#product")).toHaveValue("model:zwa010-c");
+ await expect(page.locator("#name")).toHaveValue("Aeotec Z-Stick 7 (ZWA010-C)");
+ await expect(page.locator("#series")).toHaveValue("700");
+ await expect(page.locator("#modelDetails")).toContainText("4.8");
+ if(catalog.length===2375){
+   await expect(page.locator("#downloadCatalog")).toBeDisabled();
+   const installed=await page.request.post("/api/catalog/install");
+   expect(installed.ok()).toBeTruthy();
+   expect((await installed.json()).length).toBe(2375);
+   await page.locator("#chooseModel").click();
+   await page.locator("#libraryKind").selectOption("Smart plug");
+   const product=catalog.find((p:{key:string})=>!["0x010f/fgwp-102_3.2_255.255.json","0x010f/fgdw-002.json","0x010f/fgms-001_3.2_255.255.json","0x010f/hc2.json","0x0086/zw117.json","0x010f/fgd-212.json","0x010f/fgs-213.json","0x0129/yale_smart_door_lock_z-wave_module.json","0x0148/spirit.json"].includes(p.key));
+   await page.locator("#librarySearch").fill(product.key);
+   await page.locator("#libraryResults").selectOption("catalog:"+product.key);
+   await expect(page.locator("#libraryDetails")).toContainText(/generic/i);
+   await page.locator("#libraryCancel").click();
+ }
+});
