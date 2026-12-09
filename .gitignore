@@ -1,10 +1,46 @@
+# Python bytecode, environments and packaging
 __pycache__/
 *.py[cod]
-.pytest_cache/
 .venv/
+venv/
 build/
 dist/
 *.egg-info/
+.eggs/
 
-web/node_modules/
-web/dist/
+# Python tests, coverage and tooling caches
+.pytest_cache/
+.coverage
+.coverage.*
+/coverage.xml
+/htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Browser dependencies, build output and test artifacts
+node_modules/
+/web/dist/
+/web/test-results/
+/web/playwright-report/
+/web/playwright/.cache/
+/web/blob-report/
+*.tsbuildinfo
+npm-debug.log*
+
+# Downloaded upstream catalog (bundled source records stay tracked)
+/full-catalog/
+
+# Local installation projects (intentional fixtures can be committed)
+*.mesh.json
+!examples/**/*.mesh.json
+!tests/fixtures/**/*.mesh.json
+
+# Local environment and editor/OS files
+.env
+.env.*
+!.env.example
+!.env.*.example
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
