@@ -1,0 +1,58 @@
+"""Documented EU classic-mesh product profiles, separate from identity catalog.
+
+Unknown RF values are None, never silently presented as measured specifications.
+"""
+from dataclasses import dataclass, asdict
+
+
+@dataclass(frozen=True)
+class ProductProfile:
+    key: str
+    name: str
+    kind: str
+    power: str
+    generation: str
+    tx_dbm: float | None
+    sensitivity_dbm: float | None
+    tx_note: str
+    catalog_key: str | None
+    source: str
+    mount_height: float
+
+    @property
+    def forwards(self):
+        return self.kind in ("Smart plug", "Dedicated repeater")
+
+    def description(self):
+        tx = "unknown (generic fallback)" if self.tx_dbm is None else f"{self.tx_dbm:+g} dBm ({self.tx_note})"
+        rx = "unknown (generic fallback)" if self.sensitivity_dbm is None else f"{self.sensitivity_dbm:g} dBm (manufacturer)"
+        return f"{self.name} | {self.generation} | {self.power}\nTX: {tx}\nRX: {rx}\nEU classic mesh; {'forwards' if self.forwards else 'endpoint/origin'}"
+
+
+PROFILES = (
+    ProductProfile("zwa010-c", "Aeotec Z-Stick 7 (ZWA010-C)", "Controller",
+                   "USB DC", "700 series", 4.8, -97.5, "EU manufacturer specification", None,
+                   "https://aeotec.freshdesk.com/support/solutions/articles/6000230554-z-stick-7-technical-specifications-", 1.0),
+    ProductProfile("fgwp-102-eu", "FIBARO Wall Plug FGWP-102", "Smart plug",
+                   "230 V mains", "Z-Wave Plus", None, None, "revision dependent",
+                   "0x010f/fgwp-102_3.2_255.255.json",
+                   "https://manuals.fibaro.com/content/manuals/en/FGWPEF-102/FGWPEF-102-EN-A-v2.0.pdf", .35),
+    ProductProfile("zw117-eu", "Aeotec Range Extender 6 (ZW117)", "Dedicated repeater",
+                   "230 V mains", "Z-Wave Plus", -3.55, None, "manufacturer specification",
+                   "0x0086/zw117.json",
+                   "https://aeotec.freshdesk.com/support/solutions/articles/6000166773-range-extender-6-technical-specifications-", .35),
+    ProductProfile("fgdw-002-eu", "FIBARO Door/Window Sensor 2 (FGDW-002)", "Battery sensor",
+                   "3.6 V ER14250 / LS14250", "Z-Wave Plus", 2.0, None, "published EU maximum; actual power may be lower",
+                   "0x010f/fgdw-002.json",
+                   "https://manuals.fibaro.com/wp-content/uploads/2022/08/FGDW-002-S-v3.1_web.pdf", 1.2),
+    ProductProfile("fgms-001-eu", "FIBARO Motion Sensor FGMS-001", "Battery sensor",
+                   "Battery", "Z-Wave Plus (firmware 3.2+)", None, None, "unknown",
+                   "0x010f/fgms-001_3.2_255.255.json",
+                   "https://github.com/zwave-js/zwave-js/blob/0f4818b6e8e7dc5c7549c7699e5a96c167c49afd/packages/config/config/devices/0x010f/fgms-001_3.2_255.255.json", 2.2),
+    ProductProfile("hc2-eu", "FIBARO Home Center 2", "Controller",
+                   "External power supply", "Classic Z-Wave", None, None, "unknown",
+                   "0x010f/hc2.json",
+                   "https://github.com/zwave-js/zwave-js/blob/0f4818b6e8e7dc5c7549c7699e5a96c167c49afd/packages/config/config/devices/0x010f/hc2.json", 1.0),
+)
+BY_KEY = {p.key: p for p in PROFILES}
+BY_CATALOG = {p.catalog_key: p for p in PROFILES if p.catalog_key}

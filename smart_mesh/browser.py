@@ -11,6 +11,8 @@ from .catalog import load_catalog
 from .geometry import Point, DisplayArc, DisplayLine
 from .importer import load_plan
 from .network import Installation, DeviceKind, find_route
+from .optimizer import assess, optimise
+from .profiles import PROFILES
 from .rf import RadioSettings
 from .scenarios import EXAMPLES, SCENARIOS, populate
 
@@ -29,31 +31,74 @@ def plan_payload(model):
     return {"name":model.source.name,"bounds":asdict(model.bounds),"floors":floors}
 
 
-def calculate(model,payload):
+def installation_from_payload(model,payload):
     installation=Installation(model)
     settings=payload.get("settings",{})
+    if "interference_dbm" in settings:
+        settings = {**settings, "interference_dbm": tuple(settings["interference_dbm"])}
     installation.radio=RadioSettings(**settings) if payload.get("physical",True) else None
     ids={}
-    for item in payload["devices"]:
+    for item in sorted(payload["devices"], key=lambda item: int(item["id"])):
         client_id=int(item["id"])
         if client_id in ids:
             raise ValueError("Duplicate device ID")
         device=installation.add(DeviceKind(item["kind"]),int(item["floor"]),
                                 Point(float(item["x"]),float(item["y"])),str(item["name"]))
         installation.enable(device.id,bool(item["enabled"]))
+        if item.get("model_id"):
+            installation.set_model(device.id,item["model_id"])
+        elif item.get("catalog_id"):
+            installation.set_catalog(device.id,item["catalog_id"])
+        installation.set_radio_overrides(device.id,item.get("mount_height"),
+                                         item.get("tx_override"),item.get("sensitivity_override"))
         ids[client_id]=device.id
     if len(ids)>232:
         raise ValueError("Classic mesh supports at most 232 nodes")
-    target=payload.get("target")
-    if target is None:
-        return None
-    route=find_route(installation,ids[int(target)])
-    reverse={v:k for k,v in ids.items()}
+    return installation,ids
+
+
+def route_payload(route, reverse):
     return {"ids":[reverse[i] for i in route.ids],"reason":route.reason,
             "reachable":route.reachable,"margin":route.weakest_margin,
             "links":[{**asdict(link),"margin_db":link.margin_db,
                       "source":reverse[link.source],"target":reverse[link.target]}
                      for link in route.links]}
+
+
+def calculate(model,payload):
+    installation,ids=installation_from_payload(model,payload)
+    target=payload.get("target")
+    return None if target is None else route_payload(find_route(installation,ids[int(target)]),
+                                                        {v:k for k,v in ids.items()})
+
+
+def health_payload(health,reverse):
+    return {"active":health.active,"reachable":health.reachable,"weakest":health.weakest,
+            "mean":health.mean,"rows":[{"id":reverse[r.device_id],"enabled":r.enabled,
+                                        "route":route_payload(r.route,reverse)} for r in health.rows]}
+
+
+def network_payload(model,payload):
+    installation,ids=installation_from_payload(model,payload)
+    reverse={v:k for k,v in ids.items()}
+    cache={}
+    health=assess(installation,cache)
+    target=payload.get("target")
+    route=None if target is None else route_payload(find_route(installation,ids[int(target)],cache),reverse)
+    return {"health":health_payload(health,reverse),"route":route}
+
+
+def optimisation_payload(model,payload):
+    installation,ids=installation_from_payload(model,payload)
+    reverse={v:k for k,v in ids.items()}
+    selected=payload.get("selected")
+    suggestion=optimise(installation,None if selected is None else ids[int(selected)])
+    return {"device_id":reverse[suggestion.device_id] if suggestion.device_id is not None else None,
+            "old":asdict(suggestion.old) if suggestion.old else None,
+            "new":asdict(suggestion.new) if suggestion.new else None,
+            "before":health_payload(suggestion.before,reverse),
+            "after":health_payload(suggestion.after,reverse),
+            "trials":suggestion.trials,"reason":suggestion.reason}
 
 
 def make_handler(plans, directory, catalog):
@@ -83,6 +128,8 @@ def make_handler(plans, directory, catalog):
                     self._send(200,(WEB/name).read_bytes(),mime)
                 elif self.path=="/api/catalog":
                     self._send(200,[asdict(p) for p in catalog])
+                elif self.path=="/api/profiles":
+                    self._send(200,[asdict(p) for p in PROFILES])
                 elif self.path.startswith("/api/plan/"):
                     key=self.path.rsplit("/",1)[1]
                     self._send(200,plan_payload(plans[key]))
@@ -119,9 +166,11 @@ def make_handler(plans, directory, catalog):
                         path.unlink(missing_ok=True)
                     plans[key]=model
                     self._send(200,{"key":key,"plan":plan_payload(model)})
-                elif self.path=="/api/route":
+                elif self.path in ("/api/route","/api/network","/api/optimise"):
                     payload=json.loads(self._body())
-                    self._send(200,calculate(plans[payload["key"]],payload))
+                    action={"/api/route":calculate,"/api/network":network_payload,
+                            "/api/optimise":optimisation_payload}[self.path]
+                    self._send(200,action(plans[payload["key"]],payload))
                 else:
                     self._send(404,{"error":"Not found"})
             except (ValueError,KeyError,TypeError,OSError) as exc:

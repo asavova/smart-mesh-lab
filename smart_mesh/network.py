@@ -6,6 +6,7 @@ from math import hypot, log10, sqrt, isfinite
 
 from .geometry import Bounds, DisplayKind, DisplayLine, Material, Point, Property
 from .rf import RadioSettings, predict
+from .profiles import BY_KEY, BY_CATALOG
 
 # Illustrative indoor planning assumptions, not a radio measurement or certification.
 REFERENCE_DISTANCE = 1.0
@@ -40,6 +41,10 @@ class Device:
     position: Point
     enabled: bool = True
     catalog_id: str | None = None
+    model_id: str | None = None
+    mount_height: float | None = None
+    tx_override: float | None = None
+    sensitivity_override: float | None = None
 
 
 def placement_bounds(property_model: Property, floor_number: int) -> Bounds:
@@ -78,6 +83,8 @@ class Installation:
     def add(self, kind: DeviceKind, floor: int, point: Point, name: str | None = None) -> Device:
         if kind == DeviceKind.CONTROLLER and self.controller is not None:
             raise ValueError("Only one controller is allowed per property")
+        if len(self._devices) >= 232:
+            raise ValueError("Classic mesh supports at most 232 nodes")
         self._validate_position(floor, point)
         name = (name if name is not None else f"{kind.value} {self._next_id}").strip()
         if not name:
@@ -102,7 +109,42 @@ class Installation:
         return self._replace(device_id, enabled=bool(enabled))
 
     def set_catalog(self, device_id: int, catalog_id: str | None):
-        return self._replace(device_id, catalog_id=catalog_id)
+        profile = BY_CATALOG.get(catalog_id)
+        if profile and profile.kind == self.get(device_id).kind.value:
+            return self.set_model(device_id, profile.key)
+        return self._replace(device_id, catalog_id=catalog_id, model_id=None,
+                             tx_override=None, sensitivity_override=None)
+
+    def set_model(self, device_id: int, model_id: str | None):
+        if model_id is None:
+            return self._replace(device_id, model_id=None, catalog_id=None,
+                                 tx_override=None, sensitivity_override=None)
+        profile = BY_KEY[model_id]
+        if profile.kind != self.get(device_id).kind.value:
+            raise ValueError("Product role does not match the device kind")
+        return self._replace(device_id, model_id=profile.key, catalog_id=profile.catalog_key,
+                             tx_override=None, sensitivity_override=None)
+
+    def set_radio_overrides(self, device_id: int, mount_height=None,
+                            tx_override=None, sensitivity_override=None):
+        device = self.get(device_id)
+        limits = ((mount_height, .01, self.property.floor(device.floor).clear_height),
+                  (tx_override, -40, 20), (sensitivity_override, -130, -40))
+        for value, minimum, maximum in limits:
+            if value is not None and (not isfinite(value) or not minimum <= value <= maximum):
+                raise ValueError("Radio override is outside the supported range")
+        return self._replace(device_id, mount_height=mount_height, tx_override=tx_override,
+                             sensitivity_override=sensitivity_override)
+
+    def snapshot(self):
+        return (self.radio, self.devices)
+
+    def copy(self):
+        other = Installation(self.property)
+        other._devices = self._devices.copy()
+        other._next_id = self._next_id
+        other.radio = self.radio
+        return other
 
     def remove(self, device_id: int):
         del self._devices[device_id]
@@ -125,10 +167,15 @@ class Link:
     rx_dbm: float | None = None
     sinr_db: float | None = None
     ray_count: int = 0
+    reverse_margin_db: float | None = None
+    reverse_rx_dbm: float | None = None
+    reverse_sinr_db: float | None = None
 
     @property
     def margin_db(self) -> float:
-        return self.rf_margin if self.rf_margin is not None else LINK_BUDGET_DB - self.loss_db
+        if self.rf_margin is not None:
+            return min(self.rf_margin, self.reverse_margin_db) if self.reverse_margin_db is not None else self.rf_margin
+        return LINK_BUDGET_DB - self.loss_db
 
     @property
     def reachable(self) -> bool:
@@ -152,7 +199,10 @@ class Route:
 
 def device_height(model: Property, device: Device) -> float:
     floor = model.floor(device.floor)
-    return floor.elevation + min(INSTALL_HEIGHT, floor.clear_height / 2)
+    profile = BY_KEY.get(device.model_id)
+    height = device.mount_height if device.mount_height is not None else (
+        profile.mount_height if profile else min(INSTALL_HEIGHT, floor.clear_height / 2))
+    return floor.elevation + min(height, floor.clear_height)
 
 
 def _intersects_box(start, end, bounds) -> bool:
@@ -192,19 +242,57 @@ def estimate_link(model: Property, a: Device, b: Device) -> Link:
     return Link(a.id, b.id, distance, tuple(walls), tuple(slabs), loss)
 
 
+def radio_parameters(device: Device, settings: RadioSettings):
+    profile = BY_KEY.get(device.model_id)
+    tx = device.tx_override if device.tx_override is not None else (
+        profile.tx_dbm if profile and profile.tx_dbm is not None else settings.tx_dbm)
+    sensitivity = device.sensitivity_override if device.sensitivity_override is not None else (
+        profile.sensitivity_dbm if profile and profile.sensitivity_dbm is not None else settings.sensitivity_dbm)
+    return tx, sensitivity
+
+
 def estimate_rf_link(installation: Installation, a: Device, b: Device) -> Link:
     model, settings = installation.property, installation.radio
     assert settings is not None
     p = (a.position.x, a.position.y, device_height(model,a))
     q = (b.position.x, b.position.y, device_height(model,b))
-    result = predict(model,p,q,settings)
+    tx_a, rx_a = radio_parameters(a, settings)
+    tx_b, rx_b = radio_parameters(b, settings)
+    result = predict(model,p,q,replace(settings, tx_dbm=tx_a, sensitivity_dbm=rx_b))
     direct = result.rays[0]
+    reverse_rssi = result.rx_dbm + tx_b - tx_a
+    reverse_sinr = result.sinr_db + tx_b - tx_a
+    reverse_margin = min(reverse_rssi-rx_a, reverse_sinr-settings.required_sinr_db)-settings.fade_margin_db
     return Link(a.id,b.id,direct.length,direct.wall_ids,direct.slabs,
-                settings.tx_dbm+settings.antenna_gain_db-result.rx_dbm,
-                result.margin_db,result.rx_dbm,result.sinr_db,len(result.rays))
+                tx_a+settings.antenna_gain_db-result.rx_dbm,
+                result.margin_db,result.rx_dbm,result.sinr_db,len(result.rays),
+                reverse_margin,reverse_rssi,reverse_sinr)
 
 
-def find_route(installation: Installation, target_id: int) -> Route:
+def reverse_link(link: Link) -> Link:
+    if link.rf_margin is None:
+        return replace(link, source=link.target, target=link.source)
+    return replace(link, source=link.target, target=link.source,
+                   rf_margin=link.reverse_margin_db, reverse_margin_db=link.rf_margin,
+                   rx_dbm=link.reverse_rx_dbm, reverse_rx_dbm=link.rx_dbm,
+                   sinr_db=link.reverse_sinr_db, reverse_sinr_db=link.sinr_db)
+
+
+def cached_link(installation, a, b, cache):
+    # Immutable devices and radio settings form the key. Cache is scoped to one
+    # property and one evaluation, never retained across unrelated properties.
+    if a.id > b.id:
+        return reverse_link(cached_link(installation, b, a, cache))
+    key = (a,b)
+    if cache is not None and key in cache:
+        return cache[key]
+    link = estimate_rf_link(installation,a,b) if installation.radio is not None else estimate_link(installation.property,a,b)
+    if cache is not None:
+        cache[key] = link
+    return link
+
+
+def find_route(installation: Installation, target_id: int, cache=None) -> Route:
     target = installation.get(target_id)
     controller = installation.controller
     if controller is None:
@@ -221,10 +309,10 @@ def find_route(installation: Installation, target_id: int) -> Route:
     graph: dict[int, dict[int, Link]] = {d.id: {} for d in nodes}
     for index, a in enumerate(nodes):
         for b in nodes[index + 1:]:
-            link = estimate_rf_link(installation, a, b) if installation.radio is not None else estimate_link(installation.property, a, b)
+            link = cached_link(installation,a,b,cache)
             if link.reachable:
                 graph[a.id][b.id] = link
-                graph[b.id][a.id] = replace(link, source=b.id, target=a.id)
+                graph[b.id][a.id] = reverse_link(link)
 
     # First find minimum hop count, never expanding an endpoint.
     depths = {controller.id: 0}
