@@ -119,3 +119,5 @@ See [protocol constraints and assumptions](docs/protocol.md). Minimum-equipment 
 Traffic workload is a deterministic discrete-event approximation. See docs/protocol.md for scope, especially contention and retry assumptions.
 
 Both UIs now allow separate Home IDs and primary/secondary controller placement, capability editing (series, rates, listening, forwarding, beaming and security metadata), and traffic simulation with an optional selected-node outage. Browser and desktop show the active routes for all networks. Device positions and membership are independent; Home ID changes are simulated re-inclusion, not actual radio inclusion. Node IDs in browser API are allocated for each request in stable client-ID order; persistent inclusion state is not implemented.
+
+Additional curated classic products include Aeotec Z-Stick 10 Pro (800), FIBARO Dimmer 2 (500), FIBARO Switch 2, Yale Keyless Connected (300 FLiRS) and Spirit thermostat (500 FLiRS). Select a model, then verify/edit its assumed capabilities; exact generation data is not available for every catalog entry.

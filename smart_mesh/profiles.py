@@ -21,7 +21,7 @@ class ProductProfile:
 
     @property
     def forwards(self):
-        return self.kind in ("Smart plug", "Dedicated repeater")
+        return self.kind in ("Smart plug", "Dedicated repeater", "Light switch", "Dimmer")
 
     def description(self):
         tx = "unknown (generic fallback)" if self.tx_dbm is None else f"{self.tx_dbm:+g} dBm ({self.tx_note})"
@@ -53,6 +53,25 @@ PROFILES = (
                    "External power supply", "Classic Z-Wave", None, None, "unknown",
                    "0x010f/hc2.json",
                    "https://github.com/zwave-js/zwave-js/blob/0f4818b6e8e7dc5c7549c7699e5a96c167c49afd/packages/config/config/devices/0x010f/hc2.json", 1.0),
+    ProductProfile("zwa060-c", "Aeotec Z-Stick 10 Pro (ZWA060-C)", "Controller",
+                   "USB DC", "800 series", 4.8, -97.5, "EU manufacturer specification", None,
+                   "https://aeotec.freshdesk.com/support/solutions/articles/6000274576-z-stick-10-pro-technical-specifications", 1.0),
+    ProductProfile("fgd-212-eu", "FIBARO Dimmer 2 FGD-212", "Dimmer",
+                   "230 V mains", "500 series", None, None, "unknown",
+                   "0x010f/fgd-212.json",
+                   "https://products.z-wavealliance.org/z-wave-product/fibaro-dimmer-2-4/", 1.1),
+    ProductProfile("fgs-213-eu", "FIBARO Single Switch 2 FGS-213", "Light switch",
+                   "230 V mains", "Z-Wave Plus", None, None, "unknown",
+                   "0x010f/fgs-213.json",
+                   "https://manuals.fibaro.com/content/manuals/en/FGS-2x3/FGS-2x3-EN-T-v1.3.pdf", 1.1),
+    ProductProfile("yd-01-con-eu", "Yale Keyless Connected YD-01-CON", "Door lock",
+                   "Battery", "300 series (ZM3102)", None, None, "unknown",
+                   "0x0129/ykfcon.json",
+                   "https://products.z-wavealliance.org/z-wave-product/yale-keyless-connected-yd-01-con/", 1.0),
+    ProductProfile("spirit-eu", "Spirit Z-Wave Plus radiator thermostat", "Radiator thermostat",
+                   "2 AA batteries", "500 series (ZM5202)", None, None, "unknown",
+                   "0x0148/spirit.json",
+                   "https://products.z-wavealliance.org/z-wave-product/komforthaus-spirit-z-wave-plus/", .5),
 )
 BY_KEY = {p.key: p for p in PROFILES}
 BY_CATALOG = {p.catalog_key: p for p in PROFILES if p.catalog_key}
